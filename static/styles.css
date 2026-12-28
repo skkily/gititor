@@ -1078,6 +1078,7 @@ html[data-theme="dark"] .overview-marker.mk-removed { background: #f85149; }
 
 /* Visual Block Diff */
 .diff-visual-container {
+  --reading-width: 800px; /* Vditor preview.maxWidth */
   max-width: 1240px;
   margin: 0 auto;
   display: flex;
@@ -1233,27 +1234,36 @@ html[data-theme="dark"] .overview-marker.mk-removed { background: #f85149; }
   background: transparent;
 }
 
-/* Keep Mermaid SVGs legible and wide tables horizontally scrollable */
+/* Use Vditor’s own typography in both reading and editing modes. */
 .diff-visual-container .vditor-reset {
-  font-size: 14px;
   background: transparent !important;
-  color: var(--text) !important;
 }
 
-.diff-visual-container .vditor-reset table {
+/* Constrain prose independently so diagrams and tables can use the wide canvas. */
+.diff-block-body.vditor-reset > :not(table, .language-mermaid, :has(.language-mermaid)) {
+  max-width: var(--reading-width);
+  margin-inline: auto;
+}
+
+.diff-block-body.vditor-reset > table {
+  width: max-content;
+  min-width: min(100%, var(--reading-width));
+  max-width: 100%;
+  margin-inline: auto;
+}
+
+/* Modified tables scroll with their paired panes, keeping the columns in sync. */
+.diff-modified .vditor-reset table {
   display: table;
   width: max-content;
-  min-width: 100%;
-  margin: 0;
-  border-collapse: collapse;
 }
 
 :is(.diff-added, .diff-unchanged) .vditor-reset > :first-child {
   margin-top: 0;
 }
 
-:is(.diff-added, .diff-unchanged) .vditor-reset > table:not(:last-child) {
-  margin-bottom: 1em;
+.diff-visual-container .vditor-reset > table:last-child {
+  margin-bottom: 0;
 }
 
 .diff-visual-container .vditor-reset table th,
