@@ -291,3 +291,87 @@ Debug 66…不使用单端时钟
         self.assertGreaterEqual(info["yamlCount"], 1)
         self.assertIn("3. MR 访问和信号调节", info["unchangedH2"])
         self.assertEqual(info["unchangedHr"], 2)
+
+
+@unittest.skipUnless(sync_playwright, "Install Playwright and Chromium for layout checks")
+class TestListItemDiff(unittest.TestCase):
+    def _open_repo_note(self, old_text: str, new_text: str):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        note = root / "list.md"
+        note.write_text(old_text, encoding="utf-8")
+        for args in (["init", "-q"], ["add", "list.md"], ["commit", "-qm", "base"]):
+            subprocess.run(
+                ["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", *args],
+                cwd=root, check=True,
+            )
+        note.write_text(new_text, encoding="utf-8")
+
+        server, _ = build_server(root, port=0)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        pw = sync_playwright().start()
+        self.addCleanup(pw.stop)
+        browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM_EXECUTABLE"))
+        self.addCleanup(browser.close)
+        page = browser.new_page(viewport={"width": 1440, "height": 900})
+        page.goto(f"http://127.0.0.1:{server.server_port}", wait_until="domcontentloaded")
+        page.wait_for_selector("#diff-visual-container .diff-added")
+        page.wait_for_selector("#diff-loading.hidden", state="attached")
+        return page
+
+    def test_appended_list_items_keep_original_unchanged_and_preserve_nesting(self):
+        old_text = (
+            "- Debug 43… 原文\n"
+            "  续行内容。\n"
+            "  - 嵌套旧项\n"
+        )
+        new_text = (
+            old_text
+            + "- SCL/AVL… 第一条\n"
+            + "  - 嵌套新项\n"
+            + "- SCL/AVL… 第二条\n"
+        )
+        page = self._open_repo_note(old_text, new_text)
+        for layout in ("inline", "split"):
+            with self.subTest(layout=layout):
+                page.click(f"#btn-visual-{layout}")
+                page.wait_for_selector("#diff-loading.hidden", state="attached")
+                info = page.locator("#diff-visual-container").evaluate(
+                    """(root) => ({
+                        modified: root.querySelectorAll('.diff-modified').length,
+                        removed: root.querySelectorAll('.diff-removed').length,
+                        unchanged: root.querySelectorAll('.diff-unchanged').length,
+                        added: root.querySelectorAll('.diff-added').length,
+                        unchangedNestedUl: root.querySelectorAll('.diff-unchanged ul ul').length,
+                        addedNestedUl: root.querySelectorAll('.diff-added ul ul').length,
+                        addedTopLi: root.querySelectorAll('.diff-added .vditor-reset > ul > li').length,
+                        addedText: (root.querySelector('.diff-added')?.textContent || ''),
+                    })"""
+                )
+                self.assertEqual(info["modified"], 0)
+                self.assertEqual(info["removed"], 0)
+                self.assertEqual(info["unchanged"], 1)
+                self.assertEqual(info["added"], 1)
+                self.assertGreaterEqual(info["unchangedNestedUl"], 1)
+                self.assertEqual(info["addedNestedUl"], 1)
+                self.assertEqual(info["addedTopLi"], 2)
+                self.assertIn("SCL/AVL… 第一条", info["addedText"])
+                self.assertIn("SCL/AVL… 第二条", info["addedText"])
+
+    def test_appended_ordered_list_items_keep_continuous_numbering(self):
+        old_text = "1. First\n1. Second\n"
+        new_text = "1. First\n1. Second\n1. Third\n1. Fourth\n"
+        page = self._open_repo_note(old_text, new_text)
+        info = page.locator("#diff-visual-container").evaluate(
+            """(root) => ({
+                modified: root.querySelectorAll('.diff-modified').length,
+                addedStart: root.querySelector('.diff-added ol')?.getAttribute('start'),
+                addedItems: Array.from(root.querySelectorAll('.diff-added .vditor-reset > ol > li')).map(li => li.textContent.trim()),
+            })"""
+        )
+        self.assertEqual(info["modified"], 0)
+        self.assertEqual(info["addedStart"], "3")
+        self.assertEqual(info["addedItems"], ["Third", "Fourth"])

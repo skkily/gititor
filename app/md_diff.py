@@ -9,9 +9,50 @@ from typing import Any
 from app.git_service import count_line_diff
 
 FENCE_OPEN_RE = re.compile(r"^\s{0,3}(`{3,}|~{3,})([^\r\n]*)$")
+INDENTED_FENCE_OPEN_RE = re.compile(r"^([ \t]*)(`{3,}|~{3,})([^\r\n]*)$")
 HEADING_RE = re.compile(r"^\s{0,3}(#{1,6})\s+(.*)$")
 TABLE_SEP_RE = re.compile(r"^\s*\|?(\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$")
 TABLE_SINGLE_SEP_RE = re.compile(r"^\s*\|\s*:?-{3,}:?\s*\|\s*$")
+THEMATIC_BREAK_RE = re.compile(r"^[ \t]{0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$")
+UNORDERED_LIST_RE = re.compile(r"^([ ]{0,3})([-*+])([ \t]+|$)")
+ORDERED_LIST_RE = re.compile(r"^([ ]{0,3})(\d{1,9})([.)])([ \t]+|$)")
+BLOCKQUOTE_RE = re.compile(r"^[ ]{0,3}>")
+
+
+def _leading_indent(line: str) -> int:
+    """Return visual leading indentation width, expanding tabs to multiples of 4."""
+    col = 0
+    for ch in line:
+        if ch == " ":
+            col += 1
+        elif ch == "\t":
+            col += 4 - (col % 4)
+        else:
+            break
+    return col
+
+
+def _match_list_item(line: str) -> dict[str, Any] | None:
+    """Match a top-level Markdown list marker (indent 0..3), excluding thematic breaks."""
+    if THEMATIC_BREAK_RE.match(line):
+        return None
+    um = UNORDERED_LIST_RE.match(line)
+    if um:
+        return {
+            "ordered": False,
+            "indent": len(um.group(1)),
+            "delim": um.group(2),
+            "number": None,
+        }
+    om = ORDERED_LIST_RE.match(line)
+    if om:
+        return {
+            "ordered": True,
+            "indent": len(om.group(1)),
+            "delim": om.group(3),
+            "number": int(om.group(2)),
+        }
+    return None
 
 
 def _is_table_separator(line: str) -> bool:
@@ -37,6 +78,7 @@ def split_markdown_blocks(text: str) -> list[dict[str, Any]]:
     n = len(lines)
     blocks: list[dict[str, Any]] = []
     heading_context = ""
+    ordered_ctx: tuple[int, str, int] | None = None
     i = 0
 
     while i < n:
@@ -48,6 +90,7 @@ def split_markdown_blocks(text: str) -> list[dict[str, Any]]:
         # 1. Fenced code / mermaid block
         fence_match = FENCE_OPEN_RE.match(line)
         if fence_match:
+            ordered_ctx = None
             fence = fence_match.group(1)
             info = fence_match.group(2).strip()
             lang = info.split()[0].lower() if info else ""
@@ -68,6 +111,7 @@ def split_markdown_blocks(text: str) -> list[dict[str, Any]]:
                     "headingContext": heading_context,
                     "startLine": start + 1,
                     "endLine": i,
+                    "listStart": None,
                 }
             )
             continue
@@ -75,6 +119,7 @@ def split_markdown_blocks(text: str) -> list[dict[str, Any]]:
         # 2. ATX heading
         heading_match = HEADING_RE.match(line)
         if heading_match:
+            ordered_ctx = None
             level = len(heading_match.group(1))
             title = heading_match.group(2).strip()
             heading_context = f"{'#' * level} {title}"
@@ -85,6 +130,7 @@ def split_markdown_blocks(text: str) -> list[dict[str, Any]]:
                     "headingContext": heading_context,
                     "startLine": i + 1,
                     "endLine": i + 1,
+                    "listStart": None,
                 }
             )
             i += 1
@@ -92,6 +138,7 @@ def split_markdown_blocks(text: str) -> list[dict[str, Any]]:
 
         # 3. GFM table (header line with '|' + separator line)
         if "|" in line and i + 1 < n and _is_table_separator(lines[i + 1]):
+            ordered_ctx = None
             start = i
             i += 2
             while i < n and lines[i].strip() and "|" in lines[i]:
@@ -105,11 +152,87 @@ def split_markdown_blocks(text: str) -> list[dict[str, Any]]:
                     "headingContext": heading_context,
                     "startLine": start + 1,
                     "endLine": i,
+                    "listStart": None,
                 }
             )
             continue
 
-        # 4. General blank-line separated content (paragraphs, lists, blockquotes, hr)
+        # 4. Top-level list item (preserves nested lists, multi-line & fenced code inside item)
+        item_info = _match_list_item(line)
+        if item_info is not None:
+            base_indent = item_info["indent"]
+            cont_indent = base_indent + 2
+            if item_info["ordered"]:
+                if ordered_ctx is not None and ordered_ctx[0] == base_indent and ordered_ctx[1] == item_info["delim"]:
+                    ordinal = ordered_ctx[2]
+                else:
+                    ordinal = item_info["number"]
+                ordered_ctx = (base_indent, item_info["delim"], ordinal + 1)
+                list_start: int | None = ordinal
+            else:
+                ordered_ctx = None
+                list_start = None
+
+            start = i
+            i += 1
+            in_fence: tuple[str, int] | None = None
+            while i < n:
+                cur = lines[i]
+                if in_fence is not None:
+                    i += 1
+                    close_re = rf"^[ \t]*{re.escape(in_fence[0])}{{{in_fence[1]},}}[ \t]*$"
+                    if re.match(close_re, cur):
+                        in_fence = None
+                    continue
+
+                if not cur.strip():
+                    k = i + 1
+                    while k < n and not lines[k].strip():
+                        k += 1
+                    if k < n and _leading_indent(lines[k]) >= cont_indent:
+                        i = k
+                        continue
+                    break
+
+                cur_indent = _leading_indent(cur)
+                if cur_indent >= cont_indent:
+                    fm = INDENTED_FENCE_OPEN_RE.match(cur)
+                    if fm:
+                        fence = fm.group(2)
+                        in_fence = (fence[0], len(fence))
+                    i += 1
+                    continue
+
+                if (
+                    FENCE_OPEN_RE.match(cur)
+                    or HEADING_RE.match(cur)
+                    or THEMATIC_BREAK_RE.match(cur)
+                    or BLOCKQUOTE_RE.match(cur)
+                    or ("|" in cur and i + 1 < n and _is_table_separator(lines[i + 1]))
+                ):
+                    break
+
+                next_item = _match_list_item(cur)
+                if next_item is not None and next_item["indent"] <= base_indent:
+                    break
+
+                i += 1
+
+            blocks.append(
+                {
+                    "kind": "content",
+                    "text": "\n".join(lines[start:i]),
+                    "headingContext": heading_context,
+                    "startLine": start + 1,
+                    "endLine": i,
+                    "listStart": list_start,
+                }
+            )
+            continue
+
+        # 5. General blank-line separated content (paragraphs, blockquotes, hr)
+        ordered_ctx = None
+        is_bq = bool(BLOCKQUOTE_RE.match(line))
         start = i
         i += 1
         while i < n and lines[i].strip():
@@ -117,6 +240,10 @@ def split_markdown_blocks(text: str) -> list[dict[str, Any]]:
                 break
             if "|" in lines[i] and i + 1 < n and _is_table_separator(lines[i + 1]):
                 break
+            if not is_bq:
+                next_item = _match_list_item(lines[i])
+                if next_item is not None and (not next_item["ordered"] or next_item["number"] == 1):
+                    break
             i += 1
         blocks.append(
             {
@@ -125,6 +252,7 @@ def split_markdown_blocks(text: str) -> list[dict[str, Any]]:
                 "headingContext": heading_context,
                 "startLine": start + 1,
                 "endLine": i,
+                "listStart": None,
             }
         )
 
@@ -147,6 +275,7 @@ def _block_run(
     *,
     old_text: str = "",
     old_start_line: int | None = None,
+    old_list_start: int | None = None,
 ) -> dict[str, Any]:
     return {
         "status": status,
@@ -156,6 +285,8 @@ def _block_run(
         "newText": _run_text(blocks, new_lines),
         "oldStartLine": old_start_line,
         "newStartLine": blocks[0]["startLine"],
+        "oldListStart": old_list_start,
+        "newListStart": blocks[0].get("listStart"),
     }
 
 
@@ -214,6 +345,8 @@ def _pair_replace_blocks(
                     "newText": nb["text"],
                     "oldStartLine": ob["startLine"],
                     "newStartLine": nb["startLine"],
+                    "oldListStart": ob.get("listStart"),
+                    "newListStart": nb.get("listStart"),
                 }
             )
             ni_cursor = target_ni + 1
@@ -227,6 +360,8 @@ def _pair_replace_blocks(
                     "newText": "",
                     "oldStartLine": ob["startLine"],
                     "newStartLine": None,
+                    "oldListStart": ob.get("listStart"),
+                    "newListStart": None,
                 }
             )
 
@@ -371,6 +506,7 @@ def compute_block_diff(old_text: str, new_text: str) -> dict[str, Any]:
                     "unchanged", new_blocks[j1:j2], new_lines,
                     old_text=_run_text(old_blocks[i1:i2], old_lines),
                     old_start_line=old_blocks[i1]["startLine"],
+                    old_list_start=old_blocks[i1].get("listStart"),
                 )
             )
         elif tag == "insert":
@@ -386,6 +522,8 @@ def compute_block_diff(old_text: str, new_text: str) -> dict[str, Any]:
                         "newText": "",
                         "oldStartLine": ob["startLine"],
                         "newStartLine": None,
+                        "oldListStart": ob.get("listStart"),
+                        "newListStart": None,
                     }
                 )
         elif tag == "replace":

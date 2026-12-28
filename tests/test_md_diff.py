@@ -275,6 +275,76 @@ Debug 66…不使用单端时钟
         self.assertEqual(fm_res["blocks"][0]["oldStartLine"], 1)
         self.assertEqual(fm_res["blocks"][0]["newStartLine"], 1)
 
+    def test_list_append_marks_original_unchanged_and_merges_added_items(self) -> None:
+        old_md = "- Debug 43… 原文\n"
+        new_md = "- Debug 43… 原文\n- SCL/AVL… 第一条\n- SCL/AVL… 第二条\n"
+        res = compute_block_diff(old_md, new_md)
+        self.assertEqual(res["stats"]["modifiedBlocks"], 0)
+        self.assertEqual(res["stats"]["removedBlocks"], 0)
+        self.assertEqual(res["stats"]["addedBlocks"], 1)
+        self.assertEqual(
+            [(b["status"], b["newText"]) for b in res["blocks"]],
+            [
+                ("unchanged", "- Debug 43… 原文"),
+                ("added", "- SCL/AVL… 第一条\n- SCL/AVL… 第二条"),
+            ],
+        )
+
+    def test_list_item_preserves_nested_sublists_multiline_and_fenced_code(self) -> None:
+        orig_item = (
+            "- Debug 43… 原文\n"
+            "  续行说明。\n"
+            "\n"
+            "  第二段说明。\n"
+            "  - 嵌套子项 A\n"
+            "  - 嵌套子项 B\n"
+            "  ```c\n"
+            "  int x = 1;\n"
+            "\n"
+            "  - not a list item\n"
+            "  ```"
+        )
+        added_items = (
+            "- SCL/AVL… 第一条\n"
+            "  - 子说明 1\n"
+            "- SCL/AVL… 第二条\n"
+            "  多行续写。"
+        )
+        old_md = orig_item + "\n"
+        new_md = f"{orig_item}\n{added_items}\n"
+        res = compute_block_diff(old_md, new_md)
+        self.assertEqual(res["stats"]["modifiedBlocks"], 0)
+        self.assertEqual(res["stats"]["removedBlocks"], 0)
+        self.assertEqual(res["stats"]["addedBlocks"], 1)
+        self.assertEqual(
+            [(b["status"], b["newText"]) for b in res["blocks"]],
+            [("unchanged", orig_item), ("added", added_items)],
+        )
+
+    def test_ordered_list_tracks_list_start_for_appended_items(self) -> None:
+        old_md = "1. A\n1. B\n"
+        new_md = "1. A\n1. B\n1. C\n1. D\n"
+        res = compute_block_diff(old_md, new_md)
+        self.assertEqual(res["stats"]["modifiedBlocks"], 0)
+        self.assertEqual(res["stats"]["addedBlocks"], 1)
+        self.assertEqual(res["blocks"][0]["status"], "unchanged")
+        self.assertEqual(res["blocks"][0]["newListStart"], 1)
+        self.assertEqual(res["blocks"][1]["status"], "added")
+        self.assertEqual(res["blocks"][1]["newListStart"], 3)
+
+    def test_single_list_item_modified_does_not_mark_siblings_modified(self) -> None:
+        old_md = "- 第一条\n- 第二条原文\n- 第三条\n"
+        new_md = "- 第一条\n- 第二条修改后\n- 第三条\n"
+        res = compute_block_diff(old_md, new_md)
+        self.assertEqual(
+            [(b["status"], b["oldText"], b["newText"]) for b in res["blocks"]],
+            [
+                ("unchanged", "- 第一条", "- 第一条"),
+                ("modified", "- 第二条原文", "- 第二条修改后"),
+                ("unchanged", "- 第三条", "- 第三条"),
+            ],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

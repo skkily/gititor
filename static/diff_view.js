@@ -43,20 +43,37 @@ export function formatRefLabel(ref) {
 }
 
 const DASH_THEMATIC_BREAK_RE = /^([ \t]{0,3})-{3,}[ \t]*$/;
+const ORDERED_LIST_START_RE = /^([ \t]{0,3})(\d{1,9})([.)])([ \t]+|$)/;
 
-export function prepareFragmentForPreview(markdown, { allowFrontMatter = false } = {}) {
-  if (!markdown || allowFrontMatter) return markdown;
+export function prepareFragmentForPreview(markdown, { allowFrontMatter = false, listStart = null } = {}) {
+  if (!markdown) return markdown;
   const lines = String(markdown).split(/\r?\n/);
   const firstIdx = lines.findIndex((line) => line.trim().length > 0);
-  if (firstIdx >= 0) {
-    const match = lines[firstIdx].match(DASH_THEMATIC_BREAK_RE);
-    if (match) {
+  if (firstIdx < 0) return markdown;
+
+  let changed = false;
+  if (!allowFrontMatter) {
+    const hrMatch = lines[firstIdx].match(DASH_THEMATIC_BREAK_RE);
+    if (hrMatch) {
       // Render-only rewrite: '***' renders as the exact same <hr> without triggering Lute YAML front matter.
-      lines[firstIdx] = `${match[1]}***`;
-      return lines.join("\n");
+      lines[firstIdx] = `${hrMatch[1]}***`;
+      changed = true;
     }
   }
-  return markdown;
+
+  if (listStart != null && listStart > 1) {
+    const olMatch = lines[firstIdx].match(ORDERED_LIST_START_RE);
+    if (olMatch && Number(olMatch[2]) !== listStart) {
+      // Render-only rewrite: preserve continuous <ol start="N"> numbering for auto-numbered items.
+      lines[firstIdx] = lines[firstIdx].replace(
+        ORDERED_LIST_START_RE,
+        `${olMatch[1]}${listStart}${olMatch[3]}${olMatch[4]}`
+      );
+      changed = true;
+    }
+  }
+
+  return changed ? lines.join("\n") : markdown;
 }
 
 function makePreviewText(raw) {
@@ -567,13 +584,19 @@ export class DiffViewController {
     this.scheduleOverviewRefresh();
   }
 
-  async _renderMarkdownInto(el, markdown, previewOpts, seq, { allowFrontMatter = false } = {}) {
+  async _renderMarkdownInto(
+    el,
+    markdown,
+    previewOpts,
+    seq,
+    { allowFrontMatter = false, listStart = null } = {}
+  ) {
     if (seq !== this.renderSeq) return;
     if (!markdown || !markdown.trim()) {
       el.innerHTML = `<span style="color:var(--text-subtle);font-style:italic">${t("diff.emptyCell")}</span>`;
       return;
     }
-    const renderMd = prepareFragmentForPreview(markdown, { allowFrontMatter });
+    const renderMd = prepareFragmentForPreview(markdown, { allowFrontMatter, listStart });
     try {
       await window.Vditor.preview(el, renderMd, previewOpts);
     } catch (err) {
@@ -647,8 +670,18 @@ export class DiffViewController {
       rightCell.appendChild(rightBody);
 
       // Either side can contain diagrams with unique SVG IDs and async rendering.
-      targets.push({ el: leftBody, md: block.oldText, allowFrontMatter: block.oldStartLine === 1 });
-      targets.push({ el: rightBody, md: block.newText, allowFrontMatter: block.newStartLine === 1 });
+      targets.push({
+        el: leftBody,
+        md: block.oldText,
+        allowFrontMatter: block.oldStartLine === 1,
+        listStart: block.oldListStart ?? null,
+      });
+      targets.push({
+        el: rightBody,
+        md: block.newText,
+        allowFrontMatter: block.newStartLine === 1,
+        listStart: block.newListStart ?? null,
+      });
     } else if (block.status === "added") {
       leftCell.classList.add("split-cell-empty");
       rightCell.classList.add("split-cell-added");
@@ -656,7 +689,12 @@ export class DiffViewController {
       const rightBody = document.createElement("div");
       rightBody.className = "split-cell-body vditor-reset";
       rightCell.appendChild(rightBody);
-      targets.push({ el: rightBody, md: block.newText, allowFrontMatter: block.newStartLine === 1 });
+      targets.push({
+        el: rightBody,
+        md: block.newText,
+        allowFrontMatter: block.newStartLine === 1,
+        listStart: block.newListStart ?? null,
+      });
     } else if (block.status === "removed") {
       leftCell.classList.add("split-cell-removed");
       leftCell.appendChild(this._createSplitCellHeader(t("diff.badgeRemoved", { kind: kindLabel }), block.headingContext, "hdr-removed"));
@@ -664,7 +702,12 @@ export class DiffViewController {
       leftBody.className = "split-cell-body vditor-reset";
       leftCell.appendChild(leftBody);
       rightCell.classList.add("split-cell-empty");
-      targets.push({ el: leftBody, md: block.oldText, allowFrontMatter: block.oldStartLine === 1 });
+      targets.push({
+        el: leftBody,
+        md: block.oldText,
+        allowFrontMatter: block.oldStartLine === 1,
+        listStart: block.oldListStart ?? null,
+      });
     } else {
       // modified
       leftCell.classList.add("split-cell-removed");
@@ -679,8 +722,18 @@ export class DiffViewController {
       rightBody.className = "split-cell-body vditor-reset";
       rightCell.appendChild(rightBody);
 
-      targets.push({ el: leftBody, md: block.oldText, allowFrontMatter: block.oldStartLine === 1 });
-      targets.push({ el: rightBody, md: block.newText, allowFrontMatter: block.newStartLine === 1 });
+      targets.push({
+        el: leftBody,
+        md: block.oldText,
+        allowFrontMatter: block.oldStartLine === 1,
+        listStart: block.oldListStart ?? null,
+      });
+      targets.push({
+        el: rightBody,
+        md: block.newText,
+        allowFrontMatter: block.newStartLine === 1,
+        listStart: block.newListStart ?? null,
+      });
       this._linkHorizontalScroll(leftBody, rightBody);
     }
 
@@ -699,7 +752,15 @@ export class DiffViewController {
       const body = document.createElement("div");
       body.className = "diff-block-body vditor-reset";
       card.appendChild(body);
-      return { el: card, targets: [{ el: body, md: block.newText, allowFrontMatter: block.newStartLine === 1 }] };
+      return {
+        el: card,
+        targets: [{
+          el: body,
+          md: block.newText,
+          allowFrontMatter: block.newStartLine === 1,
+          listStart: block.newListStart ?? null,
+        }],
+      };
     }
 
     const header = document.createElement("div");
@@ -749,8 +810,18 @@ export class DiffViewController {
       return {
         el: card,
         targets: [
-          { el: oldBody, md: block.oldText, allowFrontMatter: block.oldStartLine === 1 },
-          { el: newBody, md: block.newText, allowFrontMatter: block.newStartLine === 1 },
+          {
+            el: oldBody,
+            md: block.oldText,
+            allowFrontMatter: block.oldStartLine === 1,
+            listStart: block.oldListStart ?? null,
+          },
+          {
+            el: newBody,
+            md: block.newText,
+            allowFrontMatter: block.newStartLine === 1,
+            listStart: block.newListStart ?? null,
+          },
         ],
       };
     }
@@ -760,7 +831,8 @@ export class DiffViewController {
     card.appendChild(body);
     const md = block.status === "removed" ? block.oldText : block.newText;
     const allowFrontMatter = block.status === "removed" ? block.oldStartLine === 1 : block.newStartLine === 1;
-    return { el: card, targets: [{ el: body, md, allowFrontMatter }] };
+    const listStart = block.status === "removed" ? (block.oldListStart ?? null) : (block.newListStart ?? null);
+    return { el: card, targets: [{ el: body, md, allowFrontMatter, listStart }] };
   }
 
   async _processRenderQueue(renderQueue, previewOpts, seq) {
@@ -770,6 +842,7 @@ export class DiffViewController {
       }
       await this._renderMarkdownInto(item.el, item.md, previewOpts, seq, {
         allowFrontMatter: Boolean(item.allowFrontMatter),
+        listStart: item.listStart ?? null,
       });
       if (seq !== this.renderSeq) {
         return;
