@@ -136,7 +136,8 @@ gititor/
 │   └── screenshot.jpg         # README 界面截图
 ├── scripts/
 │   ├── fetch_vendor.sh        # 拉取官方 npm 静态资源包
-│   └── create_demo_repo.sh    # 生成 Linux 内核示例 Git 仓库
+│   ├── create_demo_repo.sh    # 生成 Linux 内核示例 Git 仓库
+│   └── push_github.sh         # 测试、提交并自动推送到 GitHub（支持 SSH-443 回退）
 ├── tests/
 │   ├── test_md_diff.py        # Markdown 分块、语义 Diff 与格式保护单元测试
 │   ├── test_visual_layout.py  # 正文、引用与变更框的浏览器布局测试

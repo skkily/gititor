@@ -136,7 +136,8 @@ gititor/
 │   └── screenshot.jpg         # README screenshot
 ├── scripts/
 │   ├── fetch_vendor.sh        # Fetches official npm static assets
-│   └── create_demo_repo.sh    # Generates sample Linux kernel Git repo
+│   ├── create_demo_repo.sh    # Generates sample Linux kernel Git repo
+│   └── push_github.sh         # Tests, commits, and pushes to GitHub (SSH-443 fallback)
 ├── tests/
 │   ├── test_md_diff.py        # Block diff & formatting preservation unit tests
 │   ├── test_visual_layout.py  # Browser checks for reading width, quotes & change frames
