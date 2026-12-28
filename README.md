@@ -17,6 +17,8 @@ Designed for the workflow of **"letting an external AI iteratively edit local Ma
   - Defaults to a clean **Inline** reading flow with a one-click toggle to **Split** (side-by-side) view.
 - **Semantic Block-Level Diff (Mermaid & Tables)**
   - Splits Markdown into top-level blocks (headings, paragraphs/lists, GFM tables, code blocks, and Mermaid diagrams) so diagram diffs never break SVG rendering.
+  - Displays consecutive additions together with a single “Added” label and counts them as one change in the summary and navigation.
+  - Keeps unchanged text in a continuous reading flow without individual paragraph cards, including when you expand context in “Changes only” mode.
   - Modified **Mermaid diagrams** and **GFM tables** render side-by-side (*Base vs. Target*) with **synchronized horizontal scrolling** and thin scrollbars so wide tables never crush columns.
   - Normalizes and preserves untouched formatting (table padding/dashes, checklist spacing/casing) so Vditor/Lute saves don't pollute `git diff`.
 - **Wide VS Code-Style Change Overview Bar (38px)**

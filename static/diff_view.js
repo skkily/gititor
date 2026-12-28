@@ -202,7 +202,8 @@ export class DiffViewController {
   }
 
   _showTooltip(item, markerEl) {
-    const badgeText = `${getStatusLabel(item.status)}${item.kind ? ` · ${getKindLabel(item.kind)}` : ""}`;
+    const showKind = item.status !== "added" && item.kind;
+    const badgeText = `${getStatusLabel(item.status)}${showKind ? ` · ${getKindLabel(item.kind)}` : ""}`;
     this.overviewTooltip.innerHTML = "";
 
     const badge = document.createElement("div");
@@ -210,7 +211,7 @@ export class DiffViewController {
     badge.textContent = badgeText;
     this.overviewTooltip.appendChild(badge);
 
-    if (item.headingContext) {
+    if (item.headingContext && item.headingContext !== item.preview) {
       const ctx = document.createElement("div");
       ctx.className = "ov-tip-ctx";
       ctx.textContent = item.headingContext;
@@ -326,7 +327,14 @@ export class DiffViewController {
     const item = this.changeItems[normalized];
     if (item && item.el) {
       item.el.classList.add("diff-focused");
-      item.el.scrollIntoView({ behavior: "smooth", block: "center" });
+      const headerHeight = this.visualContainer.querySelector(".diff-split-header")?.offsetHeight || 0;
+      if (item.el.offsetHeight + headerHeight > this.scrollArea.clientHeight) {
+        // Start long additions below the sticky split header.
+        const offset = item.el.getBoundingClientRect().top - this.scrollArea.getBoundingClientRect().top;
+        this.scrollArea.scrollTo({ top: this.scrollArea.scrollTop + offset - headerHeight - 8, behavior: "smooth" });
+      } else {
+        item.el.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
     }
     if (this.markerEls[normalized]) {
       this.markerEls[normalized].classList.add("active");
@@ -620,17 +628,13 @@ export class DiffViewController {
       leftCell.appendChild(leftBody);
       rightCell.appendChild(rightBody);
 
-      if (block.kind === "mermaid") {
-        // Render Mermaid separately on each side so SVG IDs never collide.
-        targets.push({ el: leftBody, md: block.oldText });
-        targets.push({ el: rightBody, md: block.newText });
-      } else {
-        targets.push({ el: leftBody, md: block.oldText, mirrorTo: rightBody, fallbackMd: block.newText });
-      }
+      // Either side can contain diagrams with unique SVG IDs and async rendering.
+      targets.push({ el: leftBody, md: block.oldText });
+      targets.push({ el: rightBody, md: block.newText });
     } else if (block.status === "added") {
       leftCell.classList.add("split-cell-empty");
       rightCell.classList.add("split-cell-added");
-      rightCell.appendChild(this._createSplitCellHeader(t("diff.badgeAdded", { kind: kindLabel }), block.headingContext, "hdr-added"));
+      rightCell.appendChild(this._createSplitCellHeader(t("diff.statusAdded"), "", "hdr-added"));
       const rightBody = document.createElement("div");
       rightBody.className = "split-cell-body vditor-reset";
       rightCell.appendChild(rightBody);
@@ -684,13 +688,13 @@ export class DiffViewController {
     header.className = "diff-block-header";
     const badge = document.createElement("span");
     badge.className = "diff-badge";
-    if (block.status === "added") badge.textContent = t("diff.badgeAdded", { kind: kindLabel });
+    if (block.status === "added") badge.textContent = t("diff.statusAdded");
     else if (block.status === "removed") badge.textContent = t("diff.badgeRemoved", { kind: kindLabel });
     else badge.textContent = t("diff.badgeModified", { kind: kindLabel });
 
     const ctx = document.createElement("span");
     ctx.className = "diff-context";
-    ctx.textContent = block.headingContext || "";
+    ctx.textContent = block.status === "added" ? "" : block.headingContext || "";
     header.appendChild(badge);
     header.appendChild(ctx);
     card.appendChild(header);
@@ -749,13 +753,6 @@ export class DiffViewController {
       if (seq !== this.renderSeq) {
         return;
       }
-      if (item.mirrorTo) {
-        if (item.el.querySelector("svg")) {
-          await this._renderMarkdownInto(item.mirrorTo, item.fallbackMd || item.md, previewOpts, seq);
-        } else {
-          item.mirrorTo.innerHTML = item.el.innerHTML;
-        }
-      }
       this.scheduleOverviewRefresh();
     }
   }
@@ -795,32 +792,19 @@ export class DiffViewController {
 
     const buildNode = (blk) => (isSplit ? this._createSplitRow(blk) : this._createBlockCard(blk));
 
-    let idx = 0;
-    while (idx < blocks.length) {
-      const blk = blocks[idx];
+    for (const blk of blocks) {
       if (onlyChanges && blk.status === "unchanged") {
-        const start = idx;
-        while (idx < blocks.length && blocks[idx].status === "unchanged") {
-          idx += 1;
-        }
-        const run = blocks.slice(start, idx);
         const wrapper = document.createElement("div");
         wrapper.className = "collapsed-group";
         const btn = document.createElement("button");
         btn.className = "collapsed-btn";
-        btn.textContent = t("diff.expandUnchanged", { count: run.length });
+        btn.textContent = t("diff.expandUnchanged");
         btn.addEventListener("click", async () => {
           btn.disabled = true;
           btn.textContent = t("diff.rendering");
-          const expandFrag = document.createDocumentFragment();
-          const localQueue = [];
-          for (const ublk of run) {
-            const built = buildNode(ublk);
-            expandFrag.appendChild(built.el);
-            localQueue.push(...built.targets);
-          }
-          wrapper.replaceWith(expandFrag);
-          await this._processRenderQueue(localQueue, previewOpts, seq);
+          const built = buildNode(blk);
+          wrapper.replaceWith(built.el);
+          await this._processRenderQueue(built.targets, previewOpts, seq);
           this.scheduleOverviewRefresh();
         });
         wrapper.appendChild(btn);
@@ -841,7 +825,6 @@ export class DiffViewController {
         });
       }
       renderQueue.push(...built.targets);
-      idx += 1;
     }
 
     this.visualContainer.appendChild(frag);

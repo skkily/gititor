@@ -809,6 +809,10 @@ html, body {
 }
 
 /* Visual Split View (左右分栏) */
+.diff-scroll-area:has(.diff-visual-container:not(.hidden)) {
+  background: var(--surface);
+}
+
 .diff-visual-container.layout-split {
   max-width: none;
   width: 100%;
@@ -1098,9 +1102,10 @@ html[data-theme="dark"] .overview-marker.mk-removed { background: #f85149; }
   transition: box-shadow 0.15s ease, border-color 0.15s ease;
 }
 
-.diff-block.diff-unchanged {
-  opacity: 0.92;
-  background: var(--surface);
+.diff-block.diff-unchanged,
+.diff-split-row.diff-unchanged {
+  border: 0;
+  border-radius: 0;
 }
 
 .diff-block.diff-added {
@@ -1241,6 +1246,14 @@ html[data-theme="dark"] .overview-marker.mk-removed { background: #f85149; }
   min-width: 100%;
   margin: 0;
   border-collapse: collapse;
+}
+
+:is(.diff-added, .diff-unchanged) .vditor-reset > :first-child {
+  margin-top: 0;
+}
+
+:is(.diff-added, .diff-unchanged) .vditor-reset > table:not(:last-child) {
+  margin-bottom: 1em;
 }
 
 .diff-visual-container .vditor-reset table th,

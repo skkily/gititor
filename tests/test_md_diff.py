@@ -66,7 +66,8 @@ graph TD
         stats = res["stats"]
 
         self.assertEqual(stats["modifiedBlocks"], 2)
-        self.assertEqual(stats["addedBlocks"], 2)
+        self.assertEqual(stats["addedBlocks"], 1)
+        self.assertEqual(blocks[-1]["newText"], "## 新章节\n\n补充说明。")
         self.assertEqual(stats["removedBlocks"], 0)
         self.assertGreater(stats["addedLines"], 0)
 
@@ -77,6 +78,35 @@ graph TD
         self.assertNotIn("B --> C", mermaid_mods[0]["oldText"])
         self.assertEqual(len(table_mods), 1)
         self.assertIn("内存", table_mods[0]["newText"])
+
+    def test_whole_new_document_is_one_addition_with_original_spacing(self) -> None:
+        md = (
+            "# 标题\n第一段\n第二行\n\n\n第二段\n\n"
+            "| A | B |\n| --- | --- |\n| 1 | 2 |\n"
+            "```mermaid\ngraph TD\nA --> B\n```\n\n## 小节\n- 列表"
+        )
+        result = compute_block_diff("", md)
+        self.assertEqual(result["stats"]["totalChanges"], 1)
+        self.assertEqual(result["stats"]["addedLines"], len(md.splitlines()))
+        self.assertEqual(len(result["blocks"]), 1)
+        self.assertEqual(result["blocks"][0]["status"], "added")
+        self.assertEqual(result["blocks"][0]["newText"], md)
+
+    def test_unchanged_block_separates_additions(self) -> None:
+        result = compute_block_diff("原文", "甲\n\n乙\n\n原文\n\n丙\n\n丁")
+        self.assertEqual(result["stats"]["addedBlocks"], 2)
+        self.assertEqual(
+            [(b["status"], b["newText"]) for b in result["blocks"]],
+            [("added", "甲\n\n乙"), ("unchanged", "原文"), ("added", "丙\n\n丁")],
+        )
+
+    def test_insertions_on_both_sides_of_a_modified_block(self) -> None:
+        result = compute_block_diff("## 旧标题", "甲\n\n乙\n\n## 新标题\n丙\n\n丁")
+        self.assertEqual(result["stats"]["totalChanges"], 3)
+        self.assertEqual(
+            [(b["status"], b["newText"]) for b in result["blocks"]],
+            [("added", "甲\n\n乙"), ("modified", "## 新标题"), ("added", "丙\n\n丁")],
+        )
 
     def test_tilde_fence_mermaid(self) -> None:
         md = """~~~mermaid
@@ -89,11 +119,26 @@ flowchart LR
         self.assertEqual(blocks[0]["kind"], "mermaid")
 
     def test_identical_documents_have_zero_changes(self) -> None:
-        md = "# 标题\n\n内容行。\n"
+        md = "# 标题\n\n内容行。\n\n\n第二段。\n\n```mermaid\ngraph LR\nA --> B\n```\n"
         res = compute_block_diff(md, md)
         self.assertEqual(res["stats"]["totalChanges"], 0)
         self.assertEqual(res["stats"]["addedLines"], 0)
         self.assertEqual(res["stats"]["removedLines"], 0)
+        self.assertEqual(len(res["blocks"]), 1)
+        self.assertEqual(res["blocks"][0]["status"], "unchanged")
+        self.assertEqual(res["blocks"][0]["newText"], md.rstrip("\n"))
+
+    def test_change_separates_two_continuous_unchanged_sections(self) -> None:
+        before = "# 第一节\n正文。\n\n- 甲\n- 乙"
+        after = "## 第二节\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n结语。"
+        old = f"{before}\n\n原有描述。\n\n{after}"
+        new = old.replace("原有描述", "修订描述")
+        result = compute_block_diff(old, new)
+        self.assertEqual(result["stats"]["totalChanges"], 1)
+        self.assertEqual(
+            [(b["status"], b["newText"]) for b in result["blocks"]],
+            [("unchanged", before), ("modified", "修订描述。"), ("unchanged", after)],
+        )
 
     def test_table_padding_and_checklist_noise_ignored(self) -> None:
         old_md = """| 层次 | 备注 |
@@ -114,7 +159,10 @@ flowchart LR
 """
         res = compute_block_diff(old_md, new_md)
         self.assertEqual(res["stats"]["totalChanges"], 0)
-        self.assertTrue(all(b["status"] == "unchanged" for b in res["blocks"]))
+        self.assertEqual(len(res["blocks"]), 1)
+        self.assertEqual(res["blocks"][0]["status"], "unchanged")
+        self.assertEqual(res["blocks"][0]["oldText"], old_md.rstrip("\n"))
+        self.assertEqual(res["blocks"][0]["newText"], new_md.rstrip("\n"))
 
     def test_real_table_and_checkbox_changes_detected(self) -> None:
         old_md = """| 层次 | 备注 |

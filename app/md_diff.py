@@ -135,12 +135,29 @@ def _similarity(a: str, b: str) -> float:
     return difflib.SequenceMatcher(None, a, b).ratio()
 
 
+def _run_text(blocks: list[dict[str, Any]], lines: list[str]) -> str:
+    """Keep the original Markdown spacing between consecutive blocks."""
+    return "\n".join(lines[blocks[0]["startLine"] - 1 : blocks[-1]["endLine"]])
+
+
+def _block_run(
+    status: str, blocks: list[dict[str, Any]], new_lines: list[str], *, old_text: str = ""
+) -> dict[str, Any]:
+    return {
+        "status": status,
+        "kind": blocks[0]["kind"] if len(blocks) == 1 else "group",
+        "headingContext": blocks[0]["headingContext"],
+        "oldText": old_text,
+        "newText": _run_text(blocks, new_lines),
+    }
+
+
 def _pair_replace_blocks(
     old_slice: list[dict[str, Any]],
     new_slice: list[dict[str, Any]],
+    new_lines: list[str],
 ) -> list[dict[str, Any]]:
     """Pair replaced blocks intelligently by kind and textual similarity."""
-    len_old = len(old_slice)
     len_new = len(new_slice)
 
     # Candidate pairs restricted to identical kind.
@@ -177,19 +194,9 @@ def _pair_replace_blocks(
     for oi, ob in enumerate(old_slice):
         if oi in old_to_new:
             target_ni = old_to_new[oi]
-            while ni_cursor < target_ni:
-                if ni_cursor not in used_new:
-                    nb = new_slice[ni_cursor]
-                    emitted.append(
-                        {
-                            "status": "added",
-                            "kind": nb["kind"],
-                            "headingContext": nb["headingContext"],
-                            "oldText": "",
-                            "newText": nb["text"],
-                        }
-                    )
-                ni_cursor += 1
+            # Matches never cross, so the entire gap is one insertion.
+            if ni_cursor < target_ni:
+                emitted.append(_block_run("added", new_slice[ni_cursor:target_ni], new_lines))
             nb = new_slice[target_ni]
             emitted.append(
                 {
@@ -212,19 +219,8 @@ def _pair_replace_blocks(
                 }
             )
 
-    while ni_cursor < len_new:
-        if ni_cursor not in used_new:
-            nb = new_slice[ni_cursor]
-            emitted.append(
-                {
-                    "status": "added",
-                    "kind": nb["kind"],
-                    "headingContext": nb["headingContext"],
-                    "oldText": "",
-                    "newText": nb["text"],
-                }
-            )
-        ni_cursor += 1
+    if ni_cursor < len_new:
+        emitted.append(_block_run("added", new_slice[ni_cursor:], new_lines))
 
     return emitted
 
@@ -348,6 +344,8 @@ def compute_block_diff(old_text: str, new_text: str) -> dict[str, Any]:
     """Compute semantic block-level diff suitable for rich Visual Diff rendering."""
     old_blocks = split_markdown_blocks(old_text)
     new_blocks = split_markdown_blocks(new_text)
+    old_lines = old_text.splitlines()
+    new_lines = new_text.splitlines()
 
     old_keys = [semantic_block_key(b) for b in old_blocks]
     new_keys = [semantic_block_key(b) for b in new_blocks]
@@ -357,28 +355,14 @@ def compute_block_diff(old_text: str, new_text: str) -> dict[str, Any]:
 
     for tag, i1, i2, j1, j2 in matcher.get_opcodes():
         if tag == "equal":
-            for offset in range(i2 - i1):
-                nb = new_blocks[j1 + offset]
-                diff_blocks.append(
-                    {
-                        "status": "unchanged",
-                        "kind": nb["kind"],
-                        "headingContext": nb["headingContext"],
-                        "oldText": old_blocks[i1 + offset]["text"],
-                        "newText": nb["text"],
-                    }
+            diff_blocks.append(
+                _block_run(
+                    "unchanged", new_blocks[j1:j2], new_lines,
+                    old_text=_run_text(old_blocks[i1:i2], old_lines),
                 )
+            )
         elif tag == "insert":
-            for nb in new_blocks[j1:j2]:
-                diff_blocks.append(
-                    {
-                        "status": "added",
-                        "kind": nb["kind"],
-                        "headingContext": nb["headingContext"],
-                        "oldText": "",
-                        "newText": nb["text"],
-                    }
-                )
+            diff_blocks.append(_block_run("added", new_blocks[j1:j2], new_lines))
         elif tag == "delete":
             for ob in old_blocks[i1:i2]:
                 diff_blocks.append(
@@ -391,7 +375,7 @@ def compute_block_diff(old_text: str, new_text: str) -> dict[str, Any]:
                     }
                 )
         elif tag == "replace":
-            diff_blocks.extend(_pair_replace_blocks(old_blocks[i1:i2], new_blocks[j1:j2]))
+            diff_blocks.extend(_pair_replace_blocks(old_blocks[i1:i2], new_blocks[j1:j2], new_lines))
 
     added_blocks = 0
     removed_blocks = 0
