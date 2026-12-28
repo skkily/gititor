@@ -110,6 +110,8 @@ python3 server.py --dir /path/to/your/notes --port 8765
 python3 -m unittest discover -s tests -v
 ```
 
+安装 Playwright 后，上述命令会同时运行浏览器布局测试。可在测试虚拟环境中执行 `python3 -m pip install playwright` 和 `python3 -m playwright install chromium`。已有 Chromium 时，也可将 `CHROMIUM_EXECUTABLE` 设为其可执行文件路径。
+
 ---
 
 ## 项目结构
@@ -137,6 +139,7 @@ gititor/
 │   └── create_demo_repo.sh    # 生成 Linux 内核示例 Git 仓库
 ├── tests/
 │   ├── test_md_diff.py        # Markdown 分块、语义 Diff 与格式保护单元测试
+│   ├── test_visual_layout.py  # 正文、引用与变更框的浏览器布局测试
 │   └── test_api.py            # HTTP API、冲突检测、Git 操作、DOM 与 i18n 校验测试
 ├── LICENSE                    # MIT 开源协议
 ├── README.md                  # 英文 README

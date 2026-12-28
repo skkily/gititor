@@ -110,6 +110,8 @@ Open the URL printed in the terminal (default: `http://127.0.0.1:8765`).
 python3 -m unittest discover -s tests -v
 ```
 
+The browser tests run when Playwright is installed. In a test virtual environment, run `python3 -m pip install playwright` and `python3 -m playwright install chromium` before the same test command. To use an existing Chromium binary, set `CHROMIUM_EXECUTABLE` to its path.
+
 ---
 
 ## Project Structure
@@ -137,6 +139,7 @@ gititor/
 │   └── create_demo_repo.sh    # Generates sample Linux kernel Git repo
 ├── tests/
 │   ├── test_md_diff.py        # Block diff & formatting preservation unit tests
+│   ├── test_visual_layout.py  # Browser checks for reading width, quotes & change frames
 │   └── test_api.py            # API, Git, conflict, DOM & i18n parity tests
 ├── LICENSE                    # MIT License
 ├── README.md                  # English README

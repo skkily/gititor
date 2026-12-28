@@ -824,8 +824,8 @@ html, body {
 }
 
 .diff-visual-container.layout-split {
-  max-width: none;
-  width: 100%;
+  /* Two reading columns and their divider. */
+  max-width: calc(2 * var(--reading-width) + 1px);
   gap: 8px;
 }
 
@@ -1077,6 +1077,8 @@ html[data-theme="dark"] .overview-marker.mk-removed { background: #f85149; }
 }
 
 .diff-loading {
+  max-width: var(--reading-width);
+  margin-inline: auto;
   padding: 12px;
   margin-bottom: 12px;
   border-radius: var(--radius-sm);
@@ -1086,9 +1088,10 @@ html[data-theme="dark"] .overview-marker.mk-removed { background: #f85149; }
   font-size: 13px;
 }
 
-/* Visual Block Diff */
+/* Center the column itself. Vditor resets margins on individual blocks,
+   and change headers and borders must share the same edges as the prose. */
 .diff-visual-container {
-  max-width: 1240px;
+  max-width: var(--reading-width);
   margin: 0 auto;
   display: flex;
   flex-direction: column;
@@ -1180,6 +1183,20 @@ html[data-theme="dark"] .overview-marker.mk-removed { background: #f85149; }
   overflow-x: auto;
 }
 
+.diff-unchanged :is(.diff-block-body, .split-cell-body) {
+  padding-inline: 0;
+}
+
+/* Keep the gutter beside the split divider, not along the row's outer edges. */
+@media (min-width: 961px) {
+  .diff-unchanged .split-cell:first-child .split-cell-body {
+    padding-right: 14px;
+  }
+  .diff-unchanged .split-cell:last-child .split-cell-body {
+    padding-left: 14px;
+  }
+}
+
 .diff-side-by-side {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -1246,12 +1263,6 @@ html[data-theme="dark"] .overview-marker.mk-removed { background: #f85149; }
 /* Use Vditor’s own typography in both reading and editing modes. */
 .diff-visual-container .vditor-reset {
   background: transparent !important;
-}
-
-/* Tables and diagrams share the same reading column as the surrounding text. */
-.diff-block-body.vditor-reset > * {
-  max-width: var(--reading-width);
-  margin-inline: auto;
 }
 
 .vditor-reset table {
@@ -1569,6 +1580,9 @@ html[data-theme="dark"] .diff-code-container .d2h-code-line-ctn {
 }
 
 @media (max-width: 960px) {
+  .diff-visual-container.layout-split {
+    max-width: var(--reading-width);
+  }
   .diff-side-by-side,
   .diff-split-row,
   .diff-split-header {

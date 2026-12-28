@@ -1,0 +1,170 @@
+"""Browser regression test for the editor and visual diff reading columns."""
+
+import os
+import subprocess
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+from server import build_server
+
+try:
+    from playwright.sync_api import sync_playwright
+except ImportError:
+    sync_playwright = None
+
+
+COMMON = """# Reading width
+
+A regular paragraph.
+
+> A quote with a nested quote.
+>
+> > Level two with a long inline identifier `long_identifier_long_identifier_long_identifier_long_identifier_long_identifier_`.
+
+> [!NOTE]
+> A callout.
+
+---
+
+![Local image](/vendor/vditor/dist/images/logo.png)
+
+1. Ordered list
+
+- Unordered list
+
+```python
+print("a code block")
+```
+
+| Field | Value |
+| --- | --- |
+| name | example |
+
+```mermaid
+graph LR
+  A --> B
+```
+
+"""
+
+
+@unittest.skipUnless(sync_playwright, "Install Playwright and Chromium for layout checks")
+class TestVisualLayout(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        note = root / "read.md"
+        note.write_text(COMMON + "> Deleted quote.\n\nAnchor.\n\nEnd.\n\n> Status before.\n", encoding="utf-8")
+        for args in (["init", "-q"], ["add", "read.md"], ["commit", "-qm", "base"]):
+            subprocess.run(
+                ["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", *args],
+                cwd=root, check=True,
+            )
+        note.write_text(COMMON + "Anchor.\n\n> Added quote.\n\nEnd.\n\n> Status after.\n", encoding="utf-8")
+
+        server, _ = build_server(root, port=0)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        pw = sync_playwright().start()
+        self.addCleanup(pw.stop)
+        browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM_EXECUTABLE"))
+        self.addCleanup(browser.close)
+        self.page = browser.new_page(viewport={"width": 1440, "height": 900})
+        self.page.goto(f"http://127.0.0.1:{server.server_port}", wait_until="domcontentloaded")
+        self.page.wait_for_selector(".diff-modified blockquote")
+        self.page.wait_for_selector(".diff-unchanged svg.pele")
+
+    def test_reading_column(self):
+        page = self.page
+        page.click("#mode-edit")
+        editor = page.locator(".vditor-ir pre.vditor-reset")
+        editor.locator("blockquote").first.wait_for()
+        width = editor.locator(":scope > p").first.bounding_box()["width"]
+        self.assertEqual(width, 800)
+        self.assertEqual(editor.locator(":scope > blockquote").first.bounding_box()["width"], width)
+
+        page.click("#mode-visual-diff")
+        for layout in ("inline", "split"):
+            page.click("#btn-visual-" + layout)
+            page.wait_for_selector(".diff-modified blockquote")
+            page.wait_for_selector(".diff-unchanged svg.pele")
+            for viewport in (1440, 2560, 1024, 961, 960, 760, 641, 640, 390, 320):
+                page.set_viewport_size({"width": viewport, "height": 900})
+                for sidebar in (True, False):
+                    with self.subTest(layout=layout, width=viewport, sidebar=sidebar):
+                        self.check_columns(layout, width)
+                    page.click("#btn-toggle-sidebar")
+
+            page.set_viewport_size({"width": 1440, "height": 900})
+            page.check("#chk-only-changes")
+            page.locator(".collapsed-btn").first.click()
+            page.wait_for_selector(".diff-unchanged svg.pele")
+            self.check_columns(layout, width)
+            page.uncheck("#chk-only-changes")
+
+    def test_whole_document_added(self):
+        page = self.page
+        page.click("#btn-theme")
+        page.click("#tab-git")
+        page.select_option("#select-base-ref", "EMPTY")
+        page.click("#btn-run-compare")
+        page.wait_for_selector(".diff-added svg.pele")
+        frame = page.locator(".diff-added").bounding_box()
+        self.assertEqual(frame["width"], 800)
+        body = page.locator(".diff-added .vditor-reset")
+        prose = body.locator(":scope > p").first.bounding_box()
+        for quote in body.locator(":scope > blockquote").all():
+            box = quote.bounding_box()
+            self.assertEqual((box["x"], box["width"]), (prose["x"], prose["width"]))
+
+    def check_columns(self, layout, width):
+        page = self.page
+        # A width-only assertion misses quotes shifted left by a margin reset.
+        mismatches = page.locator("#diff-visual-container").evaluate(
+            """(root, {layout, width}) => {
+                const errors = [];
+                const rect = e => e.getBoundingClientRect();
+                function aligned(el, ref) {
+                    const a = rect(el), b = rect(ref);
+                    if (Math.abs(a.left - b.left) > 0.5 || Math.abs(a.right - b.right) > 0.5)
+                        errors.push([el.tagName, el.className, a.left, a.right, b.left, b.right]);
+                }
+                const area = root.parentElement;
+                const style = getComputedStyle(area);
+                const available = area.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+                const split = layout === 'split' && innerWidth > 960;
+                const expected = Math.min(available, split ? width * 2 + 1 : width);
+                if (Math.abs(rect(root).width - expected) > 0.5 || area.scrollWidth > area.clientWidth)
+                    errors.push(['column', rect(root).width, expected, area.scrollWidth, area.clientWidth]);
+                if (layout === 'split') aligned(root.querySelector('.diff-split-header'), root);
+                for (const status of ['added', 'removed', 'modified', 'unchanged']) {
+                    const row = root.querySelector('.diff-' + status);
+                    aligned(row, root);
+                    for (const quote of row.querySelectorAll('.vditor-reset > blockquote')) {
+                        if (quote.scrollWidth > quote.clientWidth) errors.push(['quote overflow', status]);
+                    }
+                }
+                const bodies = root.querySelector('.diff-unchanged').querySelectorAll('.vditor-reset');
+                for (const [index, body] of bodies.entries()) {
+                    const prose = body.querySelector(':scope > p');
+                    if (!split) aligned(prose, root);
+                    else {
+                        const edge = index === 0 ? 'left' : 'right';
+                        if (Math.abs(rect(prose)[edge] - rect(root)[edge]) > 0.5)
+                            errors.push(['split outer edge', edge]);
+                    }
+                    for (const el of body.children) aligned(el, prose);
+                    for (const el of body.querySelectorAll('blockquote, svg.pele, table, img')) {
+                        if (rect(el).left < rect(prose).left - 0.5 || rect(el).right > rect(prose).right + 0.5)
+                            errors.push(['outside prose', el.tagName]);
+                    }
+                }
+                return errors;
+            }""",
+            {"layout": layout, "width": width},
+        )
+        self.assertEqual(mismatches, [])
