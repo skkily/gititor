@@ -168,3 +168,126 @@ class TestVisualLayout(unittest.TestCase):
             {"layout": layout, "width": width},
         )
         self.assertEqual(mismatches, [])
+
+
+@unittest.skipUnless(sync_playwright, "Install Playwright and Chromium for layout checks")
+class TestMidDocumentHorizontalRule(unittest.TestCase):
+    def _open_repo_note(self, old_text: str, new_text: str):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        note = root / "note.md"
+        note.write_text(old_text, encoding="utf-8")
+        for args in (["init", "-q"], ["add", "note.md"], ["commit", "-qm", "base"]):
+            subprocess.run(
+                ["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", *args],
+                cwd=root, check=True,
+            )
+        note.write_text(new_text, encoding="utf-8")
+
+        server, _ = build_server(root, port=0)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        pw = sync_playwright().start()
+        self.addCleanup(pw.stop)
+        browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM_EXECUTABLE"))
+        self.addCleanup(browser.close)
+        page = browser.new_page(viewport={"width": 1440, "height": 900})
+        page.goto(f"http://127.0.0.1:{server.server_port}", wait_until="domcontentloaded")
+        page.wait_for_selector("#diff-visual-container .diff-modified")
+        page.wait_for_selector("#diff-loading.hidden", state="attached")
+        return page
+
+    def test_mid_document_thematic_breaks_not_yaml_front_matter(self):
+        old_text = """## 2. 上一节
+
+修改前。
+
+---
+
+## 3. MR 访问和信号调节
+
+Debug 66…不使用单端时钟
+
+---
+
+## 4. 后续章节
+
+正常内容。
+"""
+        new_text = """## 2. 上一节
+
+修改后。
+
+---
+
+## 3. MR 访问和信号调节
+
+Debug 66…不使用单端时钟
+
+---
+
+## 4. 后续章节
+
+正常内容。
+
+---
+
+## 5. 新增小节
+
+新增内容。
+
+---
+"""
+        page = self._open_repo_note(old_text, new_text)
+        for layout in ("inline", "split"):
+            with self.subTest(layout=layout):
+                page.click(f"#btn-visual-{layout}")
+                page.wait_for_selector("#diff-loading.hidden", state="attached")
+                info = page.locator("#diff-visual-container").evaluate(
+                    """(root) => ({
+                        yamlNodes: root.querySelectorAll('[data-type="yaml-front-matter"], .vditor-yml-front-matter, code.language-yaml').length,
+                        unchangedH2: Array.from(root.querySelectorAll('.diff-unchanged h2')).map(el => el.textContent.trim()),
+                        unchangedP: Array.from(root.querySelectorAll('.diff-unchanged p')).map(el => el.textContent.trim()),
+                        unchangedHr: root.querySelectorAll('.diff-unchanged .vditor-reset hr').length,
+                        addedH2: Array.from(root.querySelectorAll('.diff-added h2')).map(el => el.textContent.trim()),
+                        addedHr: root.querySelectorAll('.diff-added .vditor-reset hr').length,
+                    })"""
+                )
+                self.assertEqual(info["yamlNodes"], 0)
+                self.assertIn("3. MR 访问和信号调节", info["unchangedH2"])
+                self.assertIn("Debug 66…不使用单端时钟", info["unchangedP"])
+                self.assertGreaterEqual(info["unchangedHr"], 2 if layout == "inline" else 4)
+                self.assertIn("5. 新增小节", info["addedH2"])
+                self.assertEqual(info["addedHr"], 2)
+
+    def test_real_line_one_yaml_front_matter_preserved(self):
+        old_text = """---
+title: Hardware Note
+---
+
+## 1. 概述
+
+旧内容。
+
+---
+
+## 3. MR 访问和信号调节
+
+Debug 66…不使用单端时钟
+
+---
+"""
+        new_text = old_text.replace("旧内容。", "新内容。")
+        page = self._open_repo_note(old_text, new_text)
+        info = page.locator("#diff-visual-container").evaluate(
+            """(root) => ({
+                yamlCount: root.querySelectorAll('[data-type="yaml-front-matter"], code.language-yaml').length,
+                unchangedH2: Array.from(root.querySelectorAll('.diff-unchanged h2')).map(el => el.textContent.trim()),
+                unchangedHr: root.querySelectorAll('.diff-unchanged .vditor-reset hr').length,
+            })"""
+        )
+        self.assertGreaterEqual(info["yamlCount"], 1)
+        self.assertIn("3. MR 访问和信号调节", info["unchangedH2"])
+        self.assertEqual(info["unchangedHr"], 2)

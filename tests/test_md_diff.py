@@ -212,6 +212,69 @@ flowchart LR
         self.assertIn("- [x] 已完成", cleaned)
         self.assertIn("- [ ] 未完成", cleaned)
 
+    def test_start_lines_distinguish_document_top_from_mid_document_hr(self) -> None:
+        old_md = """## 2. 旧节
+
+修改前。
+
+---
+
+## 3. MR 访问和信号调节
+
+Debug 66…不使用单端时钟
+
+---
+
+## 4. 后续章节
+
+正文。
+"""
+        new_md = """## 2. 旧节
+
+修改后。
+
+---
+
+## 3. MR 访问和信号调节
+
+Debug 66…不使用单端时钟
+
+---
+
+## 4. 后续章节
+
+正文。
+
+---
+
+## 5. 新增章节
+
+新增说明。
+
+---
+"""
+        res = compute_block_diff(old_md, new_md)
+        unchanged_hr = [
+            b for b in res["blocks"]
+            if b["status"] == "unchanged" and b["newText"].startswith("---")
+        ]
+        self.assertEqual(len(unchanged_hr), 1)
+        self.assertGreater(unchanged_hr[0]["oldStartLine"], 1)
+        self.assertGreater(unchanged_hr[0]["newStartLine"], 1)
+
+        added_hr = [
+            b for b in res["blocks"]
+            if b["status"] == "added" and b["newText"].startswith("---")
+        ]
+        self.assertEqual(len(added_hr), 1)
+        self.assertIsNone(added_hr[0]["oldStartLine"])
+        self.assertGreater(added_hr[0]["newStartLine"], 1)
+
+        fm_doc = "---\ntitle: Demo\n---\n\n# Heading\n"
+        fm_res = compute_block_diff(fm_doc, fm_doc)
+        self.assertEqual(fm_res["blocks"][0]["oldStartLine"], 1)
+        self.assertEqual(fm_res["blocks"][0]["newStartLine"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

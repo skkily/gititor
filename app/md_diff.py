@@ -141,7 +141,12 @@ def _run_text(blocks: list[dict[str, Any]], lines: list[str]) -> str:
 
 
 def _block_run(
-    status: str, blocks: list[dict[str, Any]], new_lines: list[str], *, old_text: str = ""
+    status: str,
+    blocks: list[dict[str, Any]],
+    new_lines: list[str],
+    *,
+    old_text: str = "",
+    old_start_line: int | None = None,
 ) -> dict[str, Any]:
     return {
         "status": status,
@@ -149,6 +154,8 @@ def _block_run(
         "headingContext": blocks[0]["headingContext"],
         "oldText": old_text,
         "newText": _run_text(blocks, new_lines),
+        "oldStartLine": old_start_line,
+        "newStartLine": blocks[0]["startLine"],
     }
 
 
@@ -205,6 +212,8 @@ def _pair_replace_blocks(
                     "headingContext": nb["headingContext"] or ob["headingContext"],
                     "oldText": ob["text"],
                     "newText": nb["text"],
+                    "oldStartLine": ob["startLine"],
+                    "newStartLine": nb["startLine"],
                 }
             )
             ni_cursor = target_ni + 1
@@ -216,6 +225,8 @@ def _pair_replace_blocks(
                     "headingContext": ob["headingContext"],
                     "oldText": ob["text"],
                     "newText": "",
+                    "oldStartLine": ob["startLine"],
+                    "newStartLine": None,
                 }
             )
 
@@ -359,6 +370,7 @@ def compute_block_diff(old_text: str, new_text: str) -> dict[str, Any]:
                 _block_run(
                     "unchanged", new_blocks[j1:j2], new_lines,
                     old_text=_run_text(old_blocks[i1:i2], old_lines),
+                    old_start_line=old_blocks[i1]["startLine"],
                 )
             )
         elif tag == "insert":
@@ -372,6 +384,8 @@ def compute_block_diff(old_text: str, new_text: str) -> dict[str, Any]:
                         "headingContext": ob["headingContext"],
                         "oldText": ob["text"],
                         "newText": "",
+                        "oldStartLine": ob["startLine"],
+                        "newStartLine": None,
                     }
                 )
         elif tag == "replace":
