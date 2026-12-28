@@ -136,22 +136,33 @@ class TestVisualLayout(unittest.TestCase):
                 const area = root.parentElement;
                 const style = getComputedStyle(area);
                 const available = area.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-                const split = layout === 'split' && innerWidth > 960;
-                const expected = Math.min(available, split ? width * 2 + 1 : width);
-                if (Math.abs(rect(root).width - expected) > 0.5 || area.scrollWidth > area.clientWidth)
-                    errors.push(['column', rect(root).width, expected, area.scrollWidth, area.clientWidth]);
+                const wide = innerWidth > 960;
+                const split = layout === 'split' && wide;
+                const expectedSingle = Math.min(available, width);
+                const expectedWide = Math.min(available, wide ? width * 2 + 1 : width);
+                if (Math.abs(rect(root).width - expectedWide) > 0.5 || area.scrollWidth > area.clientWidth)
+                    errors.push(['column', rect(root).width, expectedWide, area.scrollWidth, area.clientWidth]);
                 if (layout === 'split') aligned(root.querySelector('.diff-split-header'), root);
                 for (const status of ['added', 'removed', 'modified', 'unchanged']) {
                     const row = root.querySelector('.diff-' + status);
-                    aligned(row, root);
+                    if (split || status === 'modified') {
+                        aligned(row, root);
+                    } else {
+                        const r = rect(row), rootR = rect(root);
+                        const expectedCenter = rootR.left + rootR.width / 2;
+                        const rowCenter = r.left + r.width / 2;
+                        if (Math.abs(r.width - expectedSingle) > 0.5 || Math.abs(rowCenter - expectedCenter) > 0.5)
+                            errors.push(['inline single row', status, r.width, expectedSingle, rowCenter, expectedCenter]);
+                    }
                     for (const quote of row.querySelectorAll('.vditor-reset > blockquote')) {
                         if (quote.scrollWidth > quote.clientWidth) errors.push(['quote overflow', status]);
                     }
                 }
-                const bodies = root.querySelector('.diff-unchanged').querySelectorAll('.vditor-reset');
+                const unchangedRow = root.querySelector('.diff-unchanged');
+                const bodies = unchangedRow.querySelectorAll('.vditor-reset');
                 for (const [index, body] of bodies.entries()) {
                     const prose = body.querySelector(':scope > p');
-                    if (!split) aligned(prose, root);
+                    if (!split) aligned(prose, unchangedRow);
                     else {
                         const edge = index === 0 ? 'left' : 'right';
                         if (Math.abs(rect(prose)[edge] - rect(root)[edge]) > 0.5)
@@ -162,6 +173,11 @@ class TestVisualLayout(unittest.TestCase):
                         if (rect(el).left < rect(prose).left - 0.5 || rect(el).right > rect(prose).right + 0.5)
                             errors.push(['outside prose', el.tagName]);
                     }
+                }
+                if (layout === 'inline' && wide && available > width + 2) {
+                    const modW = rect(root.querySelector('.diff-modified')).width;
+                    const proseW = rect(unchangedRow).width;
+                    if (modW <= proseW + 1) errors.push(['modified not expanded', modW, proseW]);
                 }
                 return errors;
             }""",

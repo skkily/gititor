@@ -1088,14 +1088,27 @@ html[data-theme="dark"] .overview-marker.mk-removed { background: #f85149; }
   font-size: 13px;
 }
 
-/* Center the column itself. Vditor resets margins on individual blocks,
-   and change headers and borders must share the same edges as the prose. */
+/* Allow side-by-side modified comparisons to expand up to two reading columns,
+   while single-column prose/added/removed blocks stay centered at --reading-width. */
 .diff-visual-container {
-  max-width: var(--reading-width);
+  width: 100%;
+  max-width: calc(2 * var(--reading-width) + 1px);
   margin: 0 auto;
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.diff-visual-container:not(.layout-split) > :not(.diff-modified) {
+  width: 100%;
+  max-width: var(--reading-width);
+  margin-inline: auto;
+}
+
+.diff-visual-container:not(.layout-split) > .diff-modified {
+  width: 100%;
+  max-width: calc(2 * var(--reading-width) + 1px);
+  margin-inline: auto;
 }
 
 .diff-empty {
@@ -1580,7 +1593,9 @@ html[data-theme="dark"] .diff-code-container .d2h-code-line-ctn {
 }
 
 @media (max-width: 960px) {
-  .diff-visual-container.layout-split {
+  .diff-visual-container,
+  .diff-visual-container.layout-split,
+  .diff-visual-container:not(.layout-split) > .diff-modified {
     max-width: var(--reading-width);
   }
   .diff-side-by-side,
