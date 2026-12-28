@@ -1,0 +1,277 @@
+"""Integration tests for the HTTP API, Git operations, conflict handling, and static assets."""
+
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+from server import build_server
+
+
+def _git(cwd: Path, *args: str) -> None:
+    subprocess.run(
+        ["git", "-c", "core.quotepath=false", *args],
+        cwd=str(cwd),
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+
+class TestWorkbenchAPI(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.repo = Path(self.tmp.name)
+        _git(self.repo, "init", "-b", "main")
+        _git(self.repo, "config", "user.name", "Test User")
+        _git(self.repo, "config", "user.email", "test@example.com")
+
+        self.zh_name = "内核笔记.md"
+        doc = self.repo / self.zh_name
+        doc.write_text("# 大纲\n\n```mermaid\ngraph TD\n  A --> B\n```\n", encoding="utf-8")
+        _git(self.repo, "add", self.zh_name)
+        _git(self.repo, "commit", "-m", "init: 初始大纲")
+
+        doc.write_text(
+            "# 大纲\n\n```mermaid\ngraph TD\n  A --> B\n  B --> C\n```\n\n| 层 | 作用 |\n| --- | --- |\n| MM | 内存 |\n",
+            encoding="utf-8",
+        )
+        _git(self.repo, "add", self.zh_name)
+        _git(self.repo, "commit", "-m", "docs: 补充图和表")
+
+        self.server, self.watcher = build_server(self.repo, host="127.0.0.1", port=0, poll_interval=5.0)
+        port = self.server.server_address[1]
+        self.base_url = f"http://127.0.0.1:{port}"
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+        self.watcher.stop()
+        self.tmp.cleanup()
+
+    def _req(self, path: str, method: str = "GET", body: dict | None = None) -> tuple[int, dict | bytes, str]:
+        url = f"{self.base_url}{path}"
+        data = json.dumps(body).encode("utf-8") if body is not None else None
+        headers = {"Content-Type": "application/json"} if body is not None else {}
+        req = urllib.request.Request(url, data=data, headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                raw = resp.read()
+                ctype = resp.headers.get("Content-Type", "")
+                if "application/json" in ctype:
+                    return resp.status, json.loads(raw.decode("utf-8")), ctype
+                return resp.status, raw, ctype
+        except urllib.error.HTTPError as err:
+            raw = err.read()
+            ctype = err.headers.get("Content-Type", "")
+            if "application/json" in ctype:
+                return err.code, json.loads(raw.decode("utf-8")), ctype
+            return err.code, raw, ctype
+
+    def test_info_and_tree(self) -> None:
+        code, info, _ = self._req("/api/info")
+        self.assertEqual(code, 200)
+        self.assertTrue(info["isGitRepo"])
+        self.assertTrue(info["hasHead"])
+        self.assertEqual(info["branch"], "main")
+        self.assertEqual(info["dirtyCount"], 0)
+
+        code, tree, _ = self._req("/api/tree")
+        self.assertEqual(code, 200)
+        self.assertEqual([x["path"] for x in tree["items"]], [self.zh_name])
+
+    def test_file_read_write_conflict_and_force(self) -> None:
+        qpath = urllib.parse.quote(self.zh_name)
+        code, fdata, _ = self._req(f"/api/file?path={qpath}&ref=WORKING")
+        self.assertEqual(code, 200)
+        orig_sha = fdata["sha256"]
+
+        # Simulate external write on disk
+        doc = self.repo / self.zh_name
+        doc.write_text(fdata["content"] + "\n外部新增行。\n", encoding="utf-8")
+        self.watcher.scan_once()
+
+        # Save with stale sha -> 409 conflict
+        code, err_data, _ = self._req(
+            "/api/file",
+            method="PUT",
+            body={"path": self.zh_name, "content": "# 覆盖内容\n", "baseSha256": orig_sha},
+        )
+        self.assertEqual(code, 409)
+        self.assertTrue(err_data["conflict"])
+        self.assertIn("外部新增行", err_data["latestContent"])
+
+        # PREV_DISK -> WORKING diff should show the external line
+        code, prev_diff, _ = self._req(f"/api/git/diff?path={qpath}&base=PREV_DISK&target=WORKING")
+        self.assertEqual(code, 200)
+        self.assertIn("+外部新增行。", prev_diff["unifiedDiff"])
+
+        # Force save succeeds
+        code, save_ok, _ = self._req(
+            "/api/file",
+            method="PUT",
+            body={"path": self.zh_name, "content": "# 强制保存\n", "baseSha256": orig_sha, "force": True},
+        )
+        self.assertEqual(code, 200)
+        self.assertNotEqual(save_ok["sha256"], orig_sha)
+
+    def test_git_log_diff_and_commit(self) -> None:
+        qpath = urllib.parse.quote(self.zh_name)
+        # Modify working file so WORKING virtual entry appears
+        doc = self.repo / self.zh_name
+        doc.write_text(doc.read_text(encoding="utf-8") + "\n## 临时小节\n", encoding="utf-8")
+
+        code, log_data, _ = self._req(f"/api/git/log?path={qpath}")
+        self.assertEqual(code, 200)
+        self.assertTrue(log_data["hasWorkingChanges"])
+        self.assertEqual(log_data["commits"][0]["ref"], "WORKING")
+        self.assertEqual(len(log_data["commits"]), 3)  # WORKING + 2 commits
+
+        # HEAD -> WORKING diff
+        code, d1, _ = self._req(f"/api/git/diff?path={qpath}&base=HEAD&target=WORKING")
+        self.assertEqual(code, 200)
+        self.assertIn("## 临时小节", d1["unifiedDiff"])
+        self.assertGreaterEqual(d1["stats"]["addedBlocks"], 1)
+
+        # HEAD~1 -> HEAD diff (contains modified mermaid)
+        code, d2, _ = self._req(f"/api/git/diff?path={qpath}&base=HEAD~1&target=HEAD")
+        self.assertEqual(code, 200)
+        self.assertIn("B --> C", d2["unifiedDiff"])
+        mermaid_mods = [b for b in d2["blockDiff"]["blocks"] if b["status"] == "modified" and b["kind"] == "mermaid"]
+        self.assertEqual(len(mermaid_mods), 1)
+
+        # Commit working change
+        code, commit_res, _ = self._req(
+            "/api/git/commit",
+            method="POST",
+            body={"message": "docs: 提交临时小节", "paths": [self.zh_name]},
+        )
+        self.assertEqual(code, 200)
+        self.assertTrue(commit_res["shortSha"])
+
+        code, log_after, _ = self._req(f"/api/git/log?path={qpath}")
+        self.assertEqual(code, 200)
+        self.assertFalse(log_after["hasWorkingChanges"])
+        self.assertEqual(len(log_after["commits"]), 3)
+
+    def test_path_traversal_and_static_assets(self) -> None:
+        code, _, _ = self._req("/api/file?path=../secret.md")
+        self.assertEqual(code, 400)
+
+        code, _, _ = self._req("/api/file?path=.git/config")
+        self.assertEqual(code, 400)
+
+        code, _, _ = self._req(f"/api/git/diff?path={urllib.parse.quote(self.zh_name)}&base=-evil&target=WORKING")
+        self.assertEqual(code, 400)
+
+        code, raw, ctype = self._req("/vendor/vditor/dist/index.min.js")
+        self.assertEqual(code, 200)
+        self.assertIn("javascript", ctype)
+        self.assertGreater(len(raw), 10_000)
+
+    def test_git_init_on_non_git_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as plain_dir:
+            srv, w = build_server(Path(plain_dir), host="127.0.0.1", port=0, poll_interval=5.0)
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            try:
+                url = f"http://127.0.0.1:{srv.server_address[1]}"
+                with urllib.request.urlopen(f"{url}/api/info", timeout=5) as r:
+                    info = json.loads(r.read().decode("utf-8"))
+                self.assertFalse(info["isGitRepo"])
+
+                req = urllib.request.Request(
+                    f"{url}/api/git/init",
+                    data=b"{}",
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=5) as r:
+                    init_info = json.loads(r.read().decode("utf-8"))
+                self.assertTrue(init_info["isGitRepo"])
+            finally:
+                srv.shutdown()
+                srv.server_close()
+                w.stop()
+
+    def test_frontend_dom_ids_consistent(self) -> None:
+        code, raw, ctype = self._req("/")
+        self.assertEqual(code, 200)
+        self.assertIn("text/html", ctype)
+        html = raw.decode("utf-8")
+
+        for required_id in (
+            "diff-overview-bar",
+            "overview-track",
+            "overview-viewport",
+            "overview-markers",
+            "overview-tooltip",
+            "btn-visual-split",
+            "btn-visual-inline",
+            "mode-visual-diff",
+        ):
+            self.assertIn(f'id="{required_id}"', html)
+
+        # Ensure Visual Diff tab and inline layout are active by default
+        self.assertRegex(html, r'id="mode-visual-diff"[^>]*class="[^"]*\bactive\b')
+        self.assertRegex(html, r'id="btn-visual-inline"[^>]*class="[^"]*\bactive\b')
+
+        html_ids = set(re.findall(r'\bid="([^"]+)"', html))
+        static_dir = Path(__file__).resolve().parent.parent / "static"
+        app_js = (static_dir / "app.js").read_text(encoding="utf-8")
+        diff_js = (static_dir / "diff_view.js").read_text(encoding="utf-8")
+
+        cache_block = re.search(r"const ids = \[(.*?)\];", app_js, re.DOTALL)
+        self.assertIsNotNone(cache_block, "cacheElements ids array not found in app.js")
+        app_ids = set(re.findall(r'"([^"]+)"', cache_block.group(1)))
+        diff_ids = set(re.findall(r'document\.getElementById\("([^"]+)"\)', diff_js))
+
+        missing_ids = sorted((app_ids | diff_ids) - html_ids)
+        self.assertEqual(missing_ids, [], f"Missing DOM IDs in index.html: {missing_ids}")
+
+    def test_put_file_preserves_untouched_table_formatting(self) -> None:
+        name = "format-test.md"
+        original = (
+            "# 文档\n\n"
+            "第一段原文。\n\n"
+            "| 列A | 列B |\n"
+            "| --- | --- |\n"
+            "| 1 | 2 |\n"
+        )
+        (self.repo / name).write_text(original, encoding="utf-8")
+        qpath = urllib.parse.quote(name)
+        code, fdata, _ = self._req(f"/api/file?path={qpath}&ref=WORKING")
+        self.assertEqual(code, 200)
+
+        vditor_output = (
+            "# 文档\n\n"
+            "第一段改动后。\n\n"
+            "| 列A | 列B |\n"
+            "| ---- | ---- |\n"
+            "| 1    | 2    |\n"
+        )
+        code, res, _ = self._req(
+            "/api/file",
+            method="PUT",
+            body={"path": name, "content": vditor_output, "baseSha256": fdata["sha256"]},
+        )
+        self.assertEqual(code, 200)
+        on_disk = (self.repo / name).read_text(encoding="utf-8")
+        self.assertIn("第一段改动后。", on_disk)
+        self.assertIn("| --- | --- |", on_disk)
+        self.assertIn("| 1 | 2 |", on_disk)
+        self.assertEqual(res["content"], on_disk)
+
+
+if __name__ == "__main__":
+    unittest.main()
