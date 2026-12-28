@@ -1,3 +1,4 @@
+import "/diagrams.js";
 import { DiffViewController } from "/diff_view.js";
 import { applyDomTranslations, detectInitialLang, getLang, setLang, t } from "/i18n.js";
 

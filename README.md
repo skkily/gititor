@@ -19,7 +19,8 @@ Designed for the workflow of **"letting an external AI iteratively edit local Ma
   - Splits Markdown into top-level blocks (headings, paragraphs/lists, GFM tables, code blocks, and Mermaid diagrams) so diagram diffs never break SVG rendering.
   - Displays consecutive additions together with a single “Added” label and counts them as one change in the summary and navigation.
   - Keeps unchanged text in a continuous reading flow without individual paragraph cards, including when you expand context in “Changes only” mode.
-  - Modified **Mermaid diagrams** and **GFM tables** render side-by-side (*Base vs. Target*) with **synchronized horizontal scrolling** and thin scrollbars so wide tables never crush columns.
+  - **Mermaid diagrams** use [Pele](https://pele.run/) in both the editor and visual diff. Diagrams adapt to the text column as you resize the window or toggle the sidebar. Click a diagram in the diff or use the expand button in the editor to switch between actual size and fit to window. Click the diagram itself in the editor to edit its source.
+  - **GFM tables** wrap cell contents first and scroll horizontally only when the columns cannot fit. Modified tables scroll in sync across the two versions.
   - Normalizes and preserves untouched formatting (table padding/dashes, checklist spacing/casing) so Vditor/Lute saves don't pollute `git diff`.
 - **Wide VS Code-Style Change Overview Bar (38px)**
   - Docked on the right side of both Visual Diff and Code Diff, proportionally marking **Added (green)**, **Modified (amber)**, and **Removed (red)** blocks.
@@ -34,7 +35,7 @@ Designed for the workflow of **"letting an external AI iteratively edit local Ma
 - **Auto-Detected Bilingual UI (`EN` / `中文`)**
   - Automatically detects browser language on first visit and lets you toggle between English and Simplified Chinese anytime from the top bar (updating Vditor's toolbar locale as well).
 - **Zero Runtime Dependencies & Offline-Ready**
-  - Pure Python standard-library backend + Vanilla ES Modules frontend with locally vendored Vditor and diff2html assets (no build step, no external CDN required).
+  - Pure Python standard-library backend + Vanilla ES Modules frontend with locally vendored Vditor, Pele and diff2html assets (no build step, no external CDN required).
 
 ---
 
@@ -42,13 +43,13 @@ Designed for the workflow of **"letting an external AI iteratively edit local Ma
 
 - Python `3.10+` (verified on `3.12.3`, standard library only)
 - Git `2.20+`
-- `curl` and `tar` (only needed once to run `./scripts/fetch_vendor.sh`)
+- `curl` and `tar` (needed to run `./scripts/fetch_vendor.sh`)
 
 ---
 
 ## Quick Start
 
-### 1. Clone and fetch local frontend bundles (first time only)
+### 1. Clone and fetch local frontend bundles
 
 ```bash
 git clone https://github.com/skkily/gititor.git
@@ -56,7 +57,9 @@ cd gititor
 ./scripts/fetch_vendor.sh
 ```
 
-This extracts `vditor@4.0.1` and `diff2html@3.8.32` from official npm tarballs into `static/vendor/` (gitignored).
+This extracts `vditor@4.0.1`, `pele@1.13.0` and `diff2html@3.8.32` from official npm tarballs into `static/vendor/` (gitignored). If you already have Gititor installed, run `./scripts/fetch_vendor.sh` again after upgrading to fetch the new Pele bundle, then reload the page.
+
+Mermaid code fences stay portable. Pele has its own layout and styling, so some Mermaid settings, HTML labels and external plugins [differ in support](https://pele.run/compatibility).
 
 ### 2. (Optional) Generate the demo Linux kernel notes repo
 
@@ -124,8 +127,9 @@ gititor/
 │   ├── styles.css             # Light/dark themes, inline/split diff & overview bar styles
 │   ├── i18n.js                # Browser-detected EN/ZH localization dictionary
 │   ├── app.js                 # App state, lazy Vditor init, Git panel & SSE sync
+│   ├── diagrams.js            # Shared Pele renderer and diagram viewer
 │   ├── diff_view.js           # Visual Diff (inline/split) & Code Diff controller
-│   └── vendor/                # Locally fetched Vditor & diff2html (gitignored)
+│   └── vendor/                # Locally fetched Vditor, Pele & diff2html (gitignored)
 ├── docs/
 │   └── screenshot.jpg         # README screenshot
 ├── scripts/
@@ -145,7 +149,8 @@ gititor/
 
 Gititor builds directly on these open-source projects (vendored from official releases without modifying upstream source code):
 
-- **[Vanessa219/vditor](https://github.com/Vanessa219/vditor)** ([MIT License](https://github.com/Vanessa219/vditor/blob/master/LICENSE)) — Markdown editor and rendering engine (IR / WYSIWYG / SV, Lute, Mermaid, KaTeX, syntax highlighting, and outline).
+- **[Vanessa219/vditor](https://github.com/Vanessa219/vditor)** ([MIT License](https://github.com/Vanessa219/vditor/blob/master/LICENSE)) — Markdown editor and rendering engine (IR / WYSIWYG / SV, Lute, KaTeX, syntax highlighting, and outline).
+- **[obsidianmd/pele](https://github.com/obsidianmd/pele)** ([MIT License](https://github.com/obsidianmd/pele/blob/main/LICENSE)) — renders Mermaid syntax as responsive SVG diagrams.
 - **[rtfpessoa/diff2html](https://github.com/rtfpessoa/diff2html)** ([MIT License](https://github.com/rtfpessoa/diff2html/blob/main/LICENSE)) — Side-by-side and unified source diff renderer.
 
 ---

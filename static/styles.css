@@ -41,6 +41,7 @@
   --radius-sm: 5px;
   --topbar-h: 50px;
   --sidebar-w: 280px;
+  --reading-width: 800px; /* Vditor preview.maxWidth */
   --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Monaco, Consolas, monospace;
 }
@@ -601,7 +602,7 @@ html, body {
 
 .picker-row {
   display: grid;
-  grid-template-columns: 44px 1fr;
+  grid-template-columns: 44px minmax(0, 1fr);
   align-items: center;
   gap: 6px;
   font-size: 12px;
@@ -710,6 +711,15 @@ html, body {
 /* Make Vditor fill pane cleanly */
 #vditor-mount .vditor-content {
   min-height: 0;
+}
+
+/* Sidebar toggles change the editor width without a window resize. */
+#vditor-mount :is(.vditor-ir, .vditor-wysiwyg) > pre.vditor-reset {
+  padding-inline: max(35px, (100% - var(--reading-width)) / 2) !important;
+}
+
+#vditor-mount .vditor-outline {
+  max-width: 28%;
 }
 
 .empty-state {
@@ -1078,7 +1088,6 @@ html[data-theme="dark"] .overview-marker.mk-removed { background: #f85149; }
 
 /* Visual Block Diff */
 .diff-visual-container {
-  --reading-width: 800px; /* Vditor preview.maxWidth */
   max-width: 1240px;
   margin: 0 auto;
   display: flex;
@@ -1239,23 +1248,22 @@ html[data-theme="dark"] .overview-marker.mk-removed { background: #f85149; }
   background: transparent !important;
 }
 
-/* Constrain prose independently so diagrams and tables can use the wide canvas. */
-.diff-block-body.vditor-reset > :not(table, .language-mermaid, :has(.language-mermaid)) {
+/* Tables and diagrams share the same reading column as the surrounding text. */
+.diff-block-body.vditor-reset > * {
   max-width: var(--reading-width);
   margin-inline: auto;
 }
 
-.diff-block-body.vditor-reset > table {
-  width: max-content;
-  min-width: min(100%, var(--reading-width));
-  max-width: 100%;
-  margin-inline: auto;
+.vditor-reset table {
+  overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
 }
 
-/* Modified tables scroll with their paired panes, keeping the columns in sync. */
+/* Let the paired panes handle overflow for synchronized scrolling. */
 .diff-modified .vditor-reset table {
   display: table;
-  width: max-content;
+  width: auto;
 }
 
 :is(.diff-added, .diff-unchanged) .vditor-reset > :first-child {
@@ -1266,18 +1274,117 @@ html[data-theme="dark"] .overview-marker.mk-removed { background: #f85149; }
   margin-bottom: 0;
 }
 
-.diff-visual-container .vditor-reset table th,
-.diff-visual-container .vditor-reset table td {
-  min-width: 88px;
-  max-width: 360px;
+.vditor-reset table :is(th, td) {
+  min-width: 4.5em;
   white-space: normal;
   word-break: normal;
-  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
 }
 
-.diff-visual-container .vditor-reset .language-mermaid svg {
+gititor-diagram, .diagram-canvas {
+  --pele-bg: var(--surface);
+  --pele-fg: var(--text);
+  --pele-muted: var(--text-muted);
+  --pele-line: var(--text);
+  --pele-surface: var(--surface-alt);
+  --pele-surface-alt: var(--surface-hover);
+  --pele-border: var(--text-subtle);
+  --pele-accent: var(--accent);
+  --pele-font: var(--font-sans);
+  --pele-font-mono: var(--font-mono);
+  font-family: var(--font-sans);
+}
+
+gititor-diagram {
+  display: block;
+  position: relative;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+gititor-diagram > span {
+  display: block;
+}
+
+gititor-diagram svg.pele {
+  display: block;
+  margin-inline: auto;
+  width: auto;
+  max-height: min(75vh, 800px);
+  cursor: zoom-in;
+}
+
+:is(.vditor-ir__preview, .vditor-wysiwyg__preview) gititor-diagram svg.pele {
+  cursor: pointer;
+}
+
+gititor-diagram .pele-error {
+  text-align: left;
+}
+
+.diagram-enlarge {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  border-radius: var(--radius-sm);
+  font: 20px/1 var(--font-sans);
+  cursor: zoom-in;
+}
+
+@media (hover: hover) {
+  gititor-diagram:not(:hover, :focus-within) .diagram-enlarge {
+    opacity: 0;
+  }
+}
+
+#diagram-viewer {
+  width: min(96vw, 1600px);
+  height: 94dvh;
   max-width: 100%;
+  max-height: 100%;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+}
+
+#diagram-viewer[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+#diagram-viewer::backdrop {
+  background: rgba(15, 23, 42, 0.55);
+}
+
+#diagram-title {
+  margin-right: auto;
+}
+
+.diagram-canvas {
+  flex: 1;
+  overflow: auto;
+  display: flex;
+  padding: 12px;
+}
+
+.diagram-canvas > svg {
+  flex: none;
+  margin: auto;
+  max-width: none !important;
   height: auto;
+}
+
+.diagram-canvas.fit > svg {
+  width: 100%;
+  height: 100% !important;
 }
 
 .collapsed-group {
@@ -1465,14 +1572,71 @@ html[data-theme="dark"] .diff-code-container .d2h-code-line-ctn {
   .diff-side-by-side,
   .diff-split-row,
   .diff-split-header {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .sidebar {
-    position: absolute;
-    left: 0;
-    top: var(--topbar-h);
-    bottom: 0;
-    z-index: 30;
-    box-shadow: var(--shadow-md);
+    width: clamp(210px, 29vw, 260px);
+  }
+  .diff-scroll-area {
+    padding-inline: 8px;
+  }
+  .vditor-reset table :is(th, td) {
+    min-width: 3.75em;
+    padding-inline: 6px;
+  }
+}
+
+@media (max-width: 740px) {
+  .topbar {
+    height: auto;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 6px 8px;
+  }
+  .topbar-center {
+    order: 1;
+    flex-basis: 100%;
+    justify-content: center;
+  }
+  .topbar-left .repo-badge,
+  .topbar-left .divider-v {
+    display: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .workspace {
+    flex-direction: column;
+  }
+  .sidebar {
+    width: 100%;
+    height: min(28%, 200px);
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .sidebar-panel {
+    overflow-y: auto;
+  }
+  .file-tree, .commit-list {
+    flex: none;
+  }
+  .topbar-left .brand {
+    display: none;
+  }
+  .topbar-right .btn {
+    padding-inline: 6px;
+  }
+  .diff-toolbar {
+    padding: 6px 8px;
+    gap: 6px;
+  }
+  .diff-overview-bar {
+    width: 22px;
+  }
+}
+
+@media (max-width: 520px) {
+  #vditor-mount :is(.vditor-ir, .vditor-wysiwyg) > pre.vditor-reset {
+    padding-inline: 10px !important;
   }
 }

@@ -179,6 +179,21 @@ class TestWorkbenchAPI(unittest.TestCase):
         self.assertIn("javascript", ctype)
         self.assertGreater(len(raw), 10_000)
 
+    def test_local_diagram_renderer(self) -> None:
+        code, raw, _ = self._req("/")
+        self.assertEqual(code, 200)
+        html = raw.decode("utf-8")
+        # Vditor checks this ID before loading its own Mermaid.js bundle.
+        script = re.search(r'<script id="vditorMermaidScript" src="(/vendor/pele/[^"]+)"', html)
+        self.assertIsNotNone(script)
+        self.assertLess(script.start(), html.index('src="/app.js"'))
+        for path in (script.group(1), "/diagrams.js"):
+            with self.subTest(path=path):
+                code, raw, ctype = self._req(path)
+                self.assertEqual(code, 200)
+                self.assertIn("javascript", ctype)
+                self.assertTrue(raw)
+
     def test_git_init_on_non_git_directory(self) -> None:
         with tempfile.TemporaryDirectory() as plain_dir:
             srv, w = build_server(Path(plain_dir), host="127.0.0.1", port=0, poll_interval=5.0)
@@ -240,13 +255,15 @@ class TestWorkbenchAPI(unittest.TestCase):
         static_dir = Path(__file__).resolve().parent.parent / "static"
         app_js = (static_dir / "app.js").read_text(encoding="utf-8")
         diff_js = (static_dir / "diff_view.js").read_text(encoding="utf-8")
+        diagrams_js = (static_dir / "diagrams.js").read_text(encoding="utf-8")
+        frontend_js = "\n".join((app_js, diff_js, diagrams_js))
 
         cache_block = re.search(r"const ids = \[(.*?)\];", app_js, re.DOTALL)
         self.assertIsNotNone(cache_block, "cacheElements ids array not found in app.js")
         app_ids = set(re.findall(r'"([^"]+)"', cache_block.group(1)))
-        diff_ids = set(re.findall(r'document\.getElementById\("([^"]+)"\)', diff_js))
+        dom_ids = set(re.findall(r'document\.getElementById\("([^"]+)"\)', frontend_js))
 
-        missing_ids = sorted((app_ids | diff_ids) - html_ids)
+        missing_ids = sorted((app_ids | dom_ids) - html_ids)
         self.assertEqual(missing_ids, [], f"Missing DOM IDs in index.html: {missing_ids}")
 
         # Verify i18n key coverage and zh/en parity
@@ -260,7 +277,7 @@ class TestWorkbenchAPI(unittest.TestCase):
         self.assertEqual(sorted(en_keys - zh_keys), [], "Keys missing in zh dictionary")
 
         used_html_keys = set(re.findall(r'data-i18n(?:-[a-z]+)?="([^"]+)"', html))
-        used_js_keys = set(re.findall(r'\bt\("([^"]+)"', app_js + "\n" + diff_js))
+        used_js_keys = set(re.findall(r'\bt\("([^"]+)"', frontend_js))
         used_js_keys |= set(re.findall(r':\s*"(diff\.(?:kind|status|ref)[A-Za-z]+)"', diff_js))
         missing_i18n = sorted((used_html_keys | used_js_keys) - (zh_keys & en_keys))
         self.assertEqual(missing_i18n, [], f"Missing i18n keys: {missing_i18n}")

@@ -19,7 +19,8 @@
   - 按标题、段落/列表、GFM 表格、代码块与 Mermaid 图进行顶层分块比对，避免对渲染后的 SVG 直接做 HTML Diff 导致错乱。
   - 连续新增的内容按原文一起显示，只标一次「新增」，在变更统计和导航中也只算一处。
   - 未改动的内容按原文连续排版，段落之间没有卡片边框。在「仅看改动」中也可以展开阅读上下文。
-  - 修改过的 **Mermaid 图**与 **GFM 表格**自动并排渲染「旧版本 vs 新版本」；宽表格提供独立横向滚动条与**同步横向滚动**，不会挤压列宽。
+  - 编辑和渲染对比中的 **Mermaid 图**统一由 [Pele](https://pele.run/) 绘制。调整窗口或开关侧栏时，图表会按正文宽度自动调整。在对比中点击图表，或在编辑器中使用图表右上角的放大按钮，可切换原始大小和适应窗口。编辑器中点击图表本身仍可修改源码。
+  - **GFM 表格**优先换行，列数过多时可在表格内横向滚动。对比修改过的表格时，旧版和新版同步横向滚动。
   - 自动过滤并在保存时保护未改动的表格（对齐空格 / `-` 数量）与待办清单（`[x]` / `[X]` 空格），避免 Vditor / Lute 重排版污染 `git diff`。
 - **VS Code 风格宽版变更总览进度条（38px）**
   - 常驻对比视图右侧（在渲染对比与源码对比中均可用），按真实渲染高度以 **绿（新增）/ 黄（修改）/ 红（删除）** 标出全部变更块。
@@ -34,7 +35,7 @@
 - **中英文界面自动识别与切换（`EN` / `中文`）**
   - 首次访问自动根据浏览器语言选择中文或英文，也可随时在顶部右上角一键切换（同步切换 Vditor 编辑器语言）。
 - **零运行依赖、完全离线可用**
-  - 后端仅使用 Python 3.12+ 标准库，前端为 Vanilla ES Modules，无构建步骤；Vditor 与 diff2html 静态资源本地化存放，不依赖外部 CDN。
+  - 后端仅使用 Python 3.12+ 标准库，前端为 Vanilla ES Modules，无构建步骤；Vditor、Pele 与 diff2html 静态资源本地化存放，不依赖外部 CDN。
 
 ---
 
@@ -42,13 +43,13 @@
 
 - Python `3.10+`（开发验证环境为 `3.12.3`，无需 `pip` 安装第三方包）
 - Git `2.20+`
-- `curl` 与 `tar`（仅首次运行 `./scripts/fetch_vendor.sh` 下载前端静态资源时需要）
+- `curl` 与 `tar`（运行 `./scripts/fetch_vendor.sh` 下载前端静态资源时需要）
 
 ---
 
 ## 快速开始
 
-### 1. 克隆仓库并拉取前端静态资源（仅首次需要）
+### 1. 克隆仓库并拉取前端静态资源
 
 ```bash
 git clone https://github.com/skkily/gititor.git
@@ -56,7 +57,9 @@ cd gititor
 ./scripts/fetch_vendor.sh
 ```
 
-脚本会从官方 npm tarball 提取 `vditor@4.0.1` 与 `diff2html@3.8.32` 到 `static/vendor/`（已加入 `.gitignore`，不入库）。
+脚本会从官方 npm tarball 提取 `vditor@4.0.1`、`pele@1.13.0` 与 `diff2html@3.8.32` 到 `static/vendor/`（已加入 `.gitignore`，不入库）。已有安装升级后，请重新运行 `./scripts/fetch_vendor.sh` 补齐 Pele，然后刷新页面。
+
+文档仍使用标准的 Mermaid 代码块。Pele 有自己的布局和样式，部分 Mermaid 配置、HTML 标签和外部插件的支持情况见[兼容性说明](https://pele.run/compatibility)。
 
 ### 2. （可选）生成 Linux 内核示例 Git 仓库
 
@@ -124,8 +127,9 @@ gititor/
 │   ├── styles.css             # 浅色/深色主题、分栏/单栏 Diff 与进度条样式
 │   ├── i18n.js                # 浏览器语言自动识别与中英文词典
 │   ├── app.js                 # 状态管理、延迟初始化 Vditor、Git 面板、SSE 同步
+│   ├── diagrams.js            # 编辑和对比共用的 Pele 渲染与放大查看
 │   ├── diff_view.js           # 渲染对比（单栏/左右分栏）与源码对比控制器
-│   └── vendor/                # 本地化 Vditor 与 diff2html（通过脚本拉取，不入库）
+│   └── vendor/                # 本地化 Vditor、Pele 与 diff2html（通过脚本拉取，不入库）
 ├── docs/
 │   └── screenshot.jpg         # README 界面截图
 ├── scripts/
@@ -145,7 +149,8 @@ gititor/
 
 本项目在设计上直接基于并集成以下优秀开源项目（均通过官方发布包本地化引入，未修改上游源码）：
 
-- **[Vanessa219/vditor](https://github.com/Vanessa219/vditor)**（[MIT License](https://github.com/Vanessa219/vditor/blob/master/LICENSE)）— 提供核心 Markdown 编辑器与渲染引擎（IR / WYSIWYG / SV 模式、Lute 解析、Mermaid 图表、KaTeX 公式、代码高亮与文档大纲）。
+- **[Vanessa219/vditor](https://github.com/Vanessa219/vditor)**（[MIT License](https://github.com/Vanessa219/vditor/blob/master/LICENSE)）— 提供核心 Markdown 编辑器与渲染引擎（IR / WYSIWYG / SV 模式、Lute 解析、KaTeX 公式、代码高亮与文档大纲）。
+- **[obsidianmd/pele](https://github.com/obsidianmd/pele)**（[MIT License](https://github.com/obsidianmd/pele/blob/main/LICENSE)）— 将 Mermaid 代码渲染为适应正文宽度的 SVG 图表。
 - **[rtfpessoa/diff2html](https://github.com/rtfpessoa/diff2html)**（[MIT License](https://github.com/rtfpessoa/diff2html/blob/main/LICENSE)）— 提供源码级并排 / 逐行 Diff 视图渲染。
 
 ---

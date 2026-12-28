@@ -186,6 +186,15 @@
     </div>
   </div>
 
+  <dialog id="diagram-viewer" aria-labelledby="diagram-title">
+    <form method="dialog" class="modal-header">
+      <h3 id="diagram-title" data-i18n="diff.kindMermaid">Mermaid 图</h3>
+      <button type="button" class="btn btn-sm btn-secondary" id="diagram-size" data-i18n="diff.fitDiagram">适应窗口</button>
+      <button class="icon-btn" data-i18n-aria="action.close" aria-label="关闭" autofocus>&times;</button>
+    </form>
+    <div class="diagram-canvas" tabindex="0"></div>
+  </dialog>
+
   <!-- Commit Modal -->
   <div id="modal-commit" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-commit-title">
     <div class="modal-card">
@@ -237,6 +246,8 @@
   <!-- Toast Container -->
   <div id="toast-container" class="toast-container"></div>
 
+  <!-- Vditor uses this ID to detect an already loaded diagram engine. -->
+  <script id="vditorMermaidScript" src="/vendor/pele/pele-1.13.0.js"></script>
   <script src="/vendor/vditor/dist/index.min.js"></script>
   <script src="/vendor/diff2html/diff2html.min.js"></script>
   <script type="module" src="/app.js"></script>
