@@ -219,12 +219,22 @@ class TestWorkbenchAPI(unittest.TestCase):
             "btn-visual-split",
             "btn-visual-inline",
             "mode-visual-diff",
+            "btn-lang",
         ):
             self.assertIn(f'id="{required_id}"', html)
+
+        # Ensure traffic-light legend above overview bar was removed
+        self.assertNotIn("overview-legend", html)
 
         # Ensure Visual Diff tab and inline layout are active by default
         self.assertRegex(html, r'id="mode-visual-diff"[^>]*class="[^"]*\bactive\b')
         self.assertRegex(html, r'id="btn-visual-inline"[^>]*class="[^"]*\bactive\b')
+
+        # Ensure i18n module is served cleanly
+        i18n_code, i18n_raw, i18n_ct = self._req("/i18n.js")
+        self.assertEqual(i18n_code, 200)
+        self.assertIn("javascript", i18n_ct)
+        i18n_js = i18n_raw.decode("utf-8")
 
         html_ids = set(re.findall(r'\bid="([^"]+)"', html))
         static_dir = Path(__file__).resolve().parent.parent / "static"
@@ -238,6 +248,22 @@ class TestWorkbenchAPI(unittest.TestCase):
 
         missing_ids = sorted((app_ids | diff_ids) - html_ids)
         self.assertEqual(missing_ids, [], f"Missing DOM IDs in index.html: {missing_ids}")
+
+        # Verify i18n key coverage and zh/en parity
+        zh_block = re.search(r"zh:\s*\{(.*?)\n  \},\n  en:", i18n_js, re.DOTALL)
+        en_block = re.search(r"en:\s*\{(.*?)\n  \},\n\};", i18n_js, re.DOTALL)
+        self.assertIsNotNone(zh_block, "zh dictionary not found in i18n.js")
+        self.assertIsNotNone(en_block, "en dictionary not found in i18n.js")
+        zh_keys = set(re.findall(r'^\s*"([^"]+)":', zh_block.group(1), re.MULTILINE))
+        en_keys = set(re.findall(r'^\s*"([^"]+)":', en_block.group(1), re.MULTILINE))
+        self.assertEqual(sorted(zh_keys - en_keys), [], "Keys missing in en dictionary")
+        self.assertEqual(sorted(en_keys - zh_keys), [], "Keys missing in zh dictionary")
+
+        used_html_keys = set(re.findall(r'data-i18n(?:-[a-z]+)?="([^"]+)"', html))
+        used_js_keys = set(re.findall(r'\bt\("([^"]+)"', app_js + "\n" + diff_js))
+        used_js_keys |= set(re.findall(r':\s*"(diff\.(?:kind|status|ref)[A-Za-z]+)"', diff_js))
+        missing_i18n = sorted((used_html_keys | used_js_keys) - (zh_keys & en_keys))
+        self.assertEqual(missing_i18n, [], f"Missing i18n keys: {missing_i18n}")
 
     def test_put_file_preserves_untouched_table_formatting(self) -> None:
         name = "format-test.md"

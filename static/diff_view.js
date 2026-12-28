@@ -3,29 +3,39 @@
  * and Code (diff2html) Diff controller, plus VS Code-style wide Change Overview Progress Bar.
  */
 
-const KIND_LABELS = {
-  mermaid: "Mermaid 图",
-  table: "表格",
-  code: "代码块",
-  heading: "标题",
-  content: "段落",
+import { t } from "/i18n.js";
+
+const KIND_KEYS = {
+  mermaid: "diff.kindMermaid",
+  table: "diff.kindTable",
+  code: "diff.kindCode",
+  heading: "diff.kindHeading",
+  content: "diff.kindContent",
 };
 
-const STATUS_LABELS = {
-  added: "+ 新增",
-  modified: "~ 修改",
-  removed: "- 删除",
+const STATUS_KEYS = {
+  added: "diff.statusAdded",
+  modified: "diff.statusModified",
+  removed: "diff.statusRemoved",
 };
 
-const REF_LABELS = {
-  WORKING: "工作区 (WORKING)",
-  PREV_DISK: "上次磁盘版本 (PREV_DISK)",
-  EMPTY: "空文档 (EMPTY)",
+const REF_KEYS = {
+  WORKING: "diff.refWorking",
+  PREV_DISK: "diff.refPrevDisk",
+  EMPTY: "diff.refEmpty",
 };
+
+function getKindLabel(kind) {
+  return t(KIND_KEYS[kind] || "diff.kindContent");
+}
+
+function getStatusLabel(status) {
+  return t(STATUS_KEYS[status] || status);
+}
 
 export function formatRefLabel(ref) {
   if (!ref) return "";
-  if (REF_LABELS[ref]) return REF_LABELS[ref];
+  if (REF_KEYS[ref]) return t(REF_KEYS[ref]);
   if (ref.length > 10 && /^[0-9a-f]+$/i.test(ref)) {
     return ref.slice(0, 7);
   }
@@ -192,7 +202,7 @@ export class DiffViewController {
   }
 
   _showTooltip(item, markerEl) {
-    const badgeText = `${STATUS_LABELS[item.status] || item.status}${item.kind ? ` · ${KIND_LABELS[item.kind] || item.kind}` : ""}`;
+    const badgeText = `${getStatusLabel(item.status)}${item.kind ? ` · ${getKindLabel(item.kind)}` : ""}`;
     this.overviewTooltip.innerHTML = "";
 
     const badge = document.createElement("div");
@@ -350,9 +360,9 @@ export class DiffViewController {
     this._hideTooltip();
 
     if (!diffData) {
-      this.refSummaryEl.textContent = "未选择对比";
+      this.refSummaryEl.textContent = t("diff.noSelection");
       this.statsEl.innerHTML = "";
-      this.visualContainer.innerHTML = `<div class="diff-empty">请选择要对比的版本。</div>`;
+      this.visualContainer.innerHTML = `<div class="diff-empty">${t("diff.pickVersions")}</div>`;
       this.codeContainer.innerHTML = "";
       this._updateNavUI();
       this.scheduleOverviewRefresh();
@@ -362,12 +372,12 @@ export class DiffViewController {
     this.refSummaryEl.textContent = `${formatRefLabel(diffData.baseRef)} → ${formatRefLabel(diffData.targetRef)}`;
     const st = diffData.stats || {};
     this.statsEl.innerHTML = [
-      `<span class="stat-add">+${st.addedBlocks || 0} 块</span>`,
-      `<span class="stat-mod">~${st.modifiedBlocks || 0} 块</span>`,
-      `<span class="stat-del">-${st.removedBlocks || 0} 块</span>`,
+      `<span class="stat-add">${t("diff.statBlocksAdded", { n: st.addedBlocks || 0 })}</span>`,
+      `<span class="stat-mod">${t("diff.statBlocksModified", { n: st.modifiedBlocks || 0 })}</span>`,
+      `<span class="stat-del">${t("diff.statBlocksRemoved", { n: st.removedBlocks || 0 })}</span>`,
       `<span class="divider-v" style="height:12px"></span>`,
       `<span class="stat-add">+${st.addedLines || 0}</span>`,
-      `<span class="stat-del">-${st.removedLines || 0} 行</span>`,
+      `<span class="stat-del">${t("diff.statLinesRemoved", { n: st.removedLines || 0 })}</span>`,
     ].join("");
 
     if (mode === "code") {
@@ -507,14 +517,14 @@ export class DiffViewController {
 
   _renderCodeDiff(diffData, codeFormat) {
     if (!diffData.unifiedDiff || !diffData.unifiedDiff.trim()) {
-      this.codeContainer.innerHTML = `<div class="diff-empty">两个版本内容完全一致，无差异。</div>`;
+      this.codeContainer.innerHTML = `<div class="diff-empty">${t("diff.identical")}</div>`;
       this._updateNavUI();
       this.scheduleOverviewRefresh();
       return;
     }
 
     if (!window.Diff2Html || typeof window.Diff2Html.html !== "function") {
-      this.codeContainer.innerHTML = `<div class="diff-empty">diff2html 资源未加载，请运行 scripts/fetch_vendor.sh。</div>`;
+      this.codeContainer.innerHTML = `<div class="diff-empty">${t("diff.diff2htmlMissing")}</div>`;
       this._updateNavUI();
       this.scheduleOverviewRefresh();
       return;
@@ -535,7 +545,7 @@ export class DiffViewController {
   async _renderMarkdownInto(el, markdown, previewOpts, seq) {
     if (seq !== this.renderSeq) return;
     if (!markdown || !markdown.trim()) {
-      el.innerHTML = `<span style="color:var(--text-subtle);font-style:italic">（空）</span>`;
+      el.innerHTML = `<span style="color:var(--text-subtle);font-style:italic">${t("diff.emptyCell")}</span>`;
       return;
     }
     try {
@@ -564,11 +574,11 @@ export class DiffViewController {
 
     const left = document.createElement("div");
     left.className = "diff-split-header-cell hdr-old";
-    left.textContent = `旧版本 Base · ${formatRefLabel(baseRef)}`;
+    left.textContent = t("diff.baseHeader", { ref: formatRefLabel(baseRef) });
 
     const right = document.createElement("div");
     right.className = "diff-split-header-cell hdr-new";
-    right.textContent = `新版本 Target · ${formatRefLabel(targetRef)}`;
+    right.textContent = t("diff.targetHeader", { ref: formatRefLabel(targetRef) });
 
     header.appendChild(left);
     header.appendChild(right);
@@ -594,7 +604,7 @@ export class DiffViewController {
     row.className = `diff-split-row diff-${block.status}`;
     row.dataset.blockId = block.id || "";
 
-    const kindLabel = KIND_LABELS[block.kind] || "内容";
+    const kindLabel = getKindLabel(block.kind);
     const leftCell = document.createElement("div");
     leftCell.className = "split-cell";
     const rightCell = document.createElement("div");
@@ -620,14 +630,14 @@ export class DiffViewController {
     } else if (block.status === "added") {
       leftCell.classList.add("split-cell-empty");
       rightCell.classList.add("split-cell-added");
-      rightCell.appendChild(this._createSplitCellHeader(`+ 新增 · ${kindLabel}`, block.headingContext, "hdr-added"));
+      rightCell.appendChild(this._createSplitCellHeader(t("diff.badgeAdded", { kind: kindLabel }), block.headingContext, "hdr-added"));
       const rightBody = document.createElement("div");
       rightBody.className = "split-cell-body vditor-reset";
       rightCell.appendChild(rightBody);
       targets.push({ el: rightBody, md: block.newText });
     } else if (block.status === "removed") {
       leftCell.classList.add("split-cell-removed");
-      leftCell.appendChild(this._createSplitCellHeader(`- 删除 · ${kindLabel}`, block.headingContext, "hdr-removed"));
+      leftCell.appendChild(this._createSplitCellHeader(t("diff.badgeRemoved", { kind: kindLabel }), block.headingContext, "hdr-removed"));
       const leftBody = document.createElement("div");
       leftBody.className = "split-cell-body vditor-reset";
       leftCell.appendChild(leftBody);
@@ -636,13 +646,13 @@ export class DiffViewController {
     } else {
       // modified
       leftCell.classList.add("split-cell-removed");
-      leftCell.appendChild(this._createSplitCellHeader(`~ 修改前 · ${kindLabel}`, block.headingContext, "hdr-mod-old"));
+      leftCell.appendChild(this._createSplitCellHeader(t("diff.badgeModBefore", { kind: kindLabel }), block.headingContext, "hdr-mod-old"));
       const leftBody = document.createElement("div");
       leftBody.className = "split-cell-body vditor-reset";
       leftCell.appendChild(leftBody);
 
       rightCell.classList.add("split-cell-added");
-      rightCell.appendChild(this._createSplitCellHeader(`~ 修改后 · ${kindLabel}`, block.headingContext, "hdr-mod-new"));
+      rightCell.appendChild(this._createSplitCellHeader(t("diff.badgeModAfter", { kind: kindLabel }), block.headingContext, "hdr-mod-new"));
       const rightBody = document.createElement("div");
       rightBody.className = "split-cell-body vditor-reset";
       rightCell.appendChild(rightBody);
@@ -662,7 +672,7 @@ export class DiffViewController {
     card.className = `diff-block diff-${block.status}`;
     card.dataset.blockId = block.id || "";
 
-    const kindLabel = KIND_LABELS[block.kind] || "内容";
+    const kindLabel = getKindLabel(block.kind);
     if (block.status === "unchanged") {
       const body = document.createElement("div");
       body.className = "diff-block-body vditor-reset";
@@ -674,9 +684,9 @@ export class DiffViewController {
     header.className = "diff-block-header";
     const badge = document.createElement("span");
     badge.className = "diff-badge";
-    if (block.status === "added") badge.textContent = `+ 新增 · ${kindLabel}`;
-    else if (block.status === "removed") badge.textContent = `- 删除 · ${kindLabel}`;
-    else badge.textContent = `~ 修改 · ${kindLabel}`;
+    if (block.status === "added") badge.textContent = t("diff.badgeAdded", { kind: kindLabel });
+    else if (block.status === "removed") badge.textContent = t("diff.badgeRemoved", { kind: kindLabel });
+    else badge.textContent = t("diff.badgeModified", { kind: kindLabel });
 
     const ctx = document.createElement("span");
     ctx.className = "diff-context";
@@ -693,7 +703,7 @@ export class DiffViewController {
       oldCol.className = "diff-side-col col-old";
       const oldLabel = document.createElement("div");
       oldLabel.className = "diff-col-label";
-      oldLabel.textContent = "旧版本 Base";
+      oldLabel.textContent = t("diff.baseCol");
       const oldBody = document.createElement("div");
       oldBody.className = "diff-col-content vditor-reset";
       oldCol.appendChild(oldLabel);
@@ -703,7 +713,7 @@ export class DiffViewController {
       newCol.className = "diff-side-col col-new";
       const newLabel = document.createElement("div");
       newLabel.className = "diff-col-label";
-      newLabel.textContent = "新版本 Target";
+      newLabel.textContent = t("diff.targetCol");
       const newBody = document.createElement("div");
       newBody.className = "diff-col-content vditor-reset";
       newCol.appendChild(newLabel);
@@ -760,7 +770,7 @@ export class DiffViewController {
 
     if (blocks.length === 0) {
       this.loadingEl.classList.add("hidden");
-      this.visualContainer.innerHTML = `<div class="diff-empty">两个版本均为空文档。</div>`;
+      this.visualContainer.innerHTML = `<div class="diff-empty">${t("diff.bothEmpty")}</div>`;
       this._updateNavUI();
       this.scheduleOverviewRefresh();
       return;
@@ -768,7 +778,7 @@ export class DiffViewController {
 
     if (totalChanges === 0 && onlyChanges) {
       this.loadingEl.classList.add("hidden");
-      this.visualContainer.innerHTML = `<div class="diff-empty">两个版本内容完全一致，没有检测到改动块。</div>`;
+      this.visualContainer.innerHTML = `<div class="diff-empty">${t("diff.noChangedBlocks")}</div>`;
       this._updateNavUI();
       this.scheduleOverviewRefresh();
       return;
@@ -798,10 +808,10 @@ export class DiffViewController {
         wrapper.className = "collapsed-group";
         const btn = document.createElement("button");
         btn.className = "collapsed-btn";
-        btn.textContent = `展开 ${run.length} 个未改动块`;
+        btn.textContent = t("diff.expandUnchanged", { count: run.length });
         btn.addEventListener("click", async () => {
           btn.disabled = true;
-          btn.textContent = "正在渲染…";
+          btn.textContent = t("diff.rendering");
           const expandFrag = document.createDocumentFragment();
           const localQueue = [];
           for (const ublk of run) {

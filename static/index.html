@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Gititor — Markdown 研究与 Git Diff 工作台</title>
+  <title>Gititor — Markdown Research &amp; Git Diff Workbench</title>
   <link rel="stylesheet" href="/vendor/vditor/dist/index.css">
   <link rel="stylesheet" href="/vendor/diff2html/diff2html.min.css">
   <link rel="stylesheet" href="/styles.css">
@@ -13,7 +13,7 @@
     <!-- Top Header -->
     <header class="topbar">
       <div class="topbar-left">
-        <button id="btn-toggle-sidebar" class="icon-btn" title="折叠/展开侧栏" aria-label="折叠/展开侧栏">
+        <button id="btn-toggle-sidebar" class="icon-btn" title="折叠/展开侧栏" aria-label="折叠/展开侧栏" data-i18n-title="sidebar.toggle" data-i18n-aria="sidebar.toggle">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <rect x="3" y="3" width="18" height="18" rx="2"></rect>
             <line x1="9" y1="3" x2="9" y2="21"></line>
@@ -23,33 +23,34 @@
           <span class="brand-dot"></span>
           <span class="brand-name">Gititor</span>
         </div>
-        <div id="repo-badge" class="repo-badge" title="Git 仓库状态">
-          <span id="repo-branch">加载中…</span>
+        <div id="repo-badge" class="repo-badge" title="Git 仓库状态" data-i18n-title="repo.badgeTitle">
+          <span id="repo-branch" data-i18n="repo.loading">加载中…</span>
           <span id="repo-dirty-badge" class="dirty-count hidden">0</span>
         </div>
         <div class="divider-v"></div>
         <div class="file-breadcrumb">
-          <span id="current-file-path" class="file-path">未选择文件</span>
-          <span id="save-status" class="status-pill status-idle">就绪</span>
+          <span id="current-file-path" class="file-path" data-i18n="file.noneSelected">未选择文件</span>
+          <span id="save-status" class="status-pill status-idle" data-i18n="status.ready">就绪</span>
         </div>
       </div>
 
       <div class="topbar-center">
-        <div class="segmented" role="tablist" aria-label="视图模式">
-          <button id="mode-visual-diff" class="seg-btn active" data-mode="visual-diff" role="tab" aria-selected="true">渲染对比</button>
-          <button id="mode-code-diff" class="seg-btn" data-mode="code-diff" role="tab" aria-selected="false">源码对比</button>
-          <button id="mode-edit" class="seg-btn" data-mode="edit" role="tab" aria-selected="false">编辑</button>
+        <div class="segmented" role="tablist" aria-label="视图模式" data-i18n-aria="view.aria">
+          <button id="mode-visual-diff" class="seg-btn active" data-mode="visual-diff" role="tab" aria-selected="true" data-i18n="view.visualDiff">渲染对比</button>
+          <button id="mode-code-diff" class="seg-btn" data-mode="code-diff" role="tab" aria-selected="false" data-i18n="view.codeDiff">源码对比</button>
+          <button id="mode-edit" class="seg-btn" data-mode="edit" role="tab" aria-selected="false" data-i18n="view.edit">编辑</button>
         </div>
       </div>
 
       <div class="topbar-right">
-        <button id="btn-save" class="btn btn-secondary" title="保存 (Ctrl+S)" disabled>
+        <button id="btn-save" class="btn btn-secondary" title="保存 (Ctrl+S)" data-i18n="action.save" data-i18n-title="action.saveTitle" disabled>
           保存
         </button>
-        <button id="btn-commit" class="btn btn-primary" title="提交到 Git 仓库">
+        <button id="btn-commit" class="btn btn-primary" title="提交到 Git 仓库" data-i18n="action.commit" data-i18n-title="action.commitTitle">
           Git 提交
         </button>
-        <button id="btn-theme" class="icon-btn" title="切换浅色/深色主题" aria-label="切换主题">
+        <button id="btn-lang" class="btn btn-secondary btn-lang" title="切换语言 / Switch Language" data-i18n-title="action.langTitle">EN</button>
+        <button id="btn-theme" class="icon-btn" title="切换浅色/深色主题" aria-label="切换主题" data-i18n-title="action.themeTitle" data-i18n-aria="action.themeAria">
           <svg id="theme-icon-sun" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="12" r="5"></circle>
             <line x1="12" y1="1" x2="12" y2="3"></line>
@@ -79,15 +80,15 @@
       <!-- Left Sidebar -->
       <aside id="sidebar" class="sidebar">
         <div class="sidebar-tabs" role="tablist">
-          <button id="tab-files" class="sidebar-tab active" data-tab="files" role="tab">文档目录</button>
-          <button id="tab-git" class="sidebar-tab" data-tab="git" role="tab">Git 版本</button>
+          <button id="tab-files" class="sidebar-tab active" data-tab="files" role="tab" data-i18n="sidebar.files">文档目录</button>
+          <button id="tab-git" class="sidebar-tab" data-tab="git" role="tab" data-i18n="sidebar.git">Git 版本</button>
         </div>
 
         <!-- Files Panel -->
         <section id="panel-files" class="sidebar-panel">
           <div class="panel-toolbar">
-            <input id="file-search" type="search" class="input-sm" placeholder="筛选 .md 文件…">
-            <button id="btn-new-file" class="btn btn-sm btn-secondary" title="新建 Markdown 文件">+ 新建</button>
+            <input id="file-search" type="search" class="input-sm" placeholder="筛选 .md 文件…" data-i18n-placeholder="files.searchPlaceholder">
+            <button id="btn-new-file" class="btn btn-sm btn-secondary" title="新建 Markdown 文件" data-i18n="files.new" data-i18n-title="files.newTitle">+ 新建</button>
           </div>
           <div id="file-tree" class="file-tree"></div>
         </section>
@@ -95,14 +96,14 @@
         <!-- Git History Panel -->
         <section id="panel-git" class="sidebar-panel hidden">
           <div id="non-git-notice" class="notice-box hidden">
-            <p>当前目录还不是 Git 仓库，初始化后即可追踪每次研究改动与版本对比。</p>
-            <button id="btn-init-git" class="btn btn-sm btn-primary">初始化 Git 仓库</button>
+            <p data-i18n="git.nonGitDesc">当前目录还不是 Git 仓库，初始化后即可追踪每次研究改动与版本对比。</p>
+            <button id="btn-init-git" class="btn btn-sm btn-primary" data-i18n="git.initRepo">初始化 Git 仓库</button>
           </div>
 
           <div class="git-presets">
-            <button id="preset-prev-disk" class="preset-btn" disabled>仅看本次外部更新 (PREV_DISK → WORKING)</button>
-            <button id="preset-working" class="preset-btn" disabled>当前工作区对比 (HEAD → WORKING)</button>
-            <button id="preset-latest-commit" class="preset-btn" disabled>最近一次提交 (HEAD~1 → HEAD)</button>
+            <button id="preset-prev-disk" class="preset-btn" data-i18n="git.presetPrevDisk" disabled>仅看本次外部更新 (PREV_DISK → WORKING)</button>
+            <button id="preset-working" class="preset-btn" data-i18n="git.presetWorking" disabled>当前工作区对比 (HEAD → WORKING)</button>
+            <button id="preset-latest-commit" class="preset-btn" data-i18n="git.presetLatestCommit" disabled>最近一次提交 (HEAD~1 → HEAD)</button>
           </div>
 
           <div class="compare-picker">
@@ -114,12 +115,12 @@
               <label for="select-target-ref">Target</label>
               <select id="select-target-ref" class="input-sm"></select>
             </div>
-            <button id="btn-run-compare" class="btn btn-sm btn-primary full-width">对比所选版本</button>
+            <button id="btn-run-compare" class="btn btn-sm btn-primary full-width" data-i18n="git.compareSelected">对比所选版本</button>
           </div>
 
           <div class="commit-list-header">
-            <span>提交历史</span>
-            <button id="btn-refresh-log" class="link-btn" title="刷新历史">刷新</button>
+            <span data-i18n="git.commitHistory">提交历史</span>
+            <button id="btn-refresh-log" class="link-btn" title="刷新历史" data-i18n="git.refresh" data-i18n-title="git.refreshTitle">刷新</button>
           </div>
           <div id="commit-list" class="commit-list"></div>
         </section>
@@ -129,8 +130,8 @@
       <main class="main-pane">
         <!-- Empty state when no file is selected -->
         <div id="empty-state" class="empty-state hidden">
-          <h2>选择一个 Markdown 文档开始研究</h2>
-          <p>在左侧目录选择现有 <code>.md</code> 文件，或点击「+ 新建」创建大纲文档。</p>
+          <h2 data-i18n="empty.title">选择一个 Markdown 文档开始研究</h2>
+          <p><span data-i18n="empty.prefix">在左侧目录选择现有</span> <code>.md</code> <span data-i18n="empty.suffix">文件，或点击「+ 新建」创建大纲文档。</span></p>
         </div>
 
         <!-- Editor Pane (Vditor) -->
@@ -147,37 +148,32 @@
             </div>
             <div class="diff-toolbar-right">
               <div id="visual-layout-toggle" class="segmented segmented-sm">
-                <button id="btn-visual-inline" class="seg-btn active" data-layout="inline">单栏</button>
-                <button id="btn-visual-split" class="seg-btn" data-layout="split">左右分栏</button>
+                <button id="btn-visual-inline" class="seg-btn active" data-layout="inline" data-i18n="diff.layoutInline">单栏</button>
+                <button id="btn-visual-split" class="seg-btn" data-layout="split" data-i18n="diff.layoutSplit">左右分栏</button>
               </div>
               <label id="wrap-only-changes" class="checkbox-label">
                 <input id="chk-only-changes" type="checkbox">
-                <span>仅看改动</span>
+                <span data-i18n="diff.onlyChanges">仅看改动</span>
               </label>
               <div id="code-format-toggle" class="segmented segmented-sm hidden">
-                <button id="btn-code-sbs" class="seg-btn active" data-format="side-by-side">并排</button>
-                <button id="btn-code-line" class="seg-btn" data-format="line-by-line">逐行</button>
+                <button id="btn-code-sbs" class="seg-btn active" data-format="side-by-side" data-i18n="diff.codeSideBySide">并排</button>
+                <button id="btn-code-line" class="seg-btn" data-format="line-by-line" data-i18n="diff.codeLineByLine">逐行</button>
               </div>
               <div id="diff-nav" class="diff-nav">
-                <button id="btn-diff-prev" class="btn btn-sm btn-secondary" title="上一处改动">↑ 上一处</button>
+                <button id="btn-diff-prev" class="btn btn-sm btn-secondary" title="上一处改动" data-i18n="diff.prev" data-i18n-title="diff.prevTitle">↑ 上一处</button>
                 <span id="diff-nav-counter" class="nav-counter">0 / 0</span>
-                <button id="btn-diff-next" class="btn btn-sm btn-secondary" title="下一处改动">↓ 下一处</button>
+                <button id="btn-diff-next" class="btn btn-sm btn-secondary" title="下一处改动" data-i18n="diff.next" data-i18n-title="diff.nextTitle">↓ 下一处</button>
               </div>
             </div>
           </div>
 
           <div class="diff-body">
             <div id="diff-scroll-area" class="diff-scroll-area">
-              <div id="diff-loading" class="diff-loading hidden">正在渲染差异…</div>
+              <div id="diff-loading" class="diff-loading hidden" data-i18n="diff.loading">正在渲染差异…</div>
               <div id="diff-visual-container" class="diff-visual-container"></div>
               <div id="diff-code-container" class="diff-code-container hidden"></div>
             </div>
-            <aside id="diff-overview-bar" class="diff-overview-bar" aria-label="变更总览进度条">
-              <div class="overview-legend" title="绿: 新增 · 黄: 修改 · 红: 删除">
-                <span class="ov-dot ov-add"></span>
-                <span class="ov-dot ov-mod"></span>
-                <span class="ov-dot ov-del"></span>
-              </div>
+            <aside id="diff-overview-bar" class="diff-overview-bar" aria-label="变更总览进度条" data-i18n-aria="diff.overviewAria">
               <div id="overview-track" class="overview-track">
                 <div id="overview-viewport" class="overview-viewport"></div>
                 <div id="overview-markers" class="overview-markers"></div>
@@ -194,27 +190,27 @@
   <div id="modal-commit" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-commit-title">
     <div class="modal-card">
       <div class="modal-header">
-        <h3 id="modal-commit-title">提交到 Git</h3>
-        <button class="icon-btn modal-close" data-close="modal-commit" aria-label="关闭">&times;</button>
+        <h3 id="modal-commit-title" data-i18n="modal.commitTitle">提交到 Git</h3>
+        <button class="icon-btn modal-close" data-close="modal-commit" aria-label="关闭" data-i18n-aria="action.close">&times;</button>
       </div>
       <div class="modal-body">
-        <label class="field-label" for="commit-message">提交信息</label>
-        <textarea id="commit-message" class="textarea" rows="3" placeholder="例如：docs: 补充 Linux 虚拟内存四级页表说明与 Mermaid 图"></textarea>
+        <label class="field-label" for="commit-message" data-i18n="modal.commitMsgLabel">提交信息</label>
+        <textarea id="commit-message" class="textarea" rows="3" placeholder="例如：docs: 补充 Linux 虚拟内存四级页表说明与 Mermaid 图" data-i18n-placeholder="modal.commitMsgPlaceholder"></textarea>
         <div class="scope-row">
           <label class="radio-label">
             <input type="radio" name="commit-scope" value="current" checked>
-            <span>仅提交当前文件</span>
+            <span data-i18n="modal.commitScopeCurrent">仅提交当前文件</span>
           </label>
           <label class="radio-label">
             <input type="radio" name="commit-scope" value="all">
-            <span>提交全部改动</span>
+            <span data-i18n="modal.commitScopeAll">提交全部改动</span>
           </label>
         </div>
         <div id="commit-error" class="form-error hidden"></div>
       </div>
       <div class="modal-footer">
-        <button class="btn btn-secondary modal-close" data-close="modal-commit">取消</button>
-        <button id="btn-confirm-commit" class="btn btn-primary">确认提交</button>
+        <button class="btn btn-secondary modal-close" data-close="modal-commit" data-i18n="action.cancel">取消</button>
+        <button id="btn-confirm-commit" class="btn btn-primary" data-i18n="modal.commitConfirm">确认提交</button>
       </div>
     </div>
   </div>
@@ -223,17 +219,17 @@
   <div id="modal-new-file" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-new-file-title">
     <div class="modal-card">
       <div class="modal-header">
-        <h3 id="modal-new-file-title">新建 Markdown 文档</h3>
-        <button class="icon-btn modal-close" data-close="modal-new-file" aria-label="关闭">&times;</button>
+        <h3 id="modal-new-file-title" data-i18n="modal.newFileTitle">新建 Markdown 文档</h3>
+        <button class="icon-btn modal-close" data-close="modal-new-file" aria-label="关闭" data-i18n-aria="action.close">&times;</button>
       </div>
       <div class="modal-body">
-        <label class="field-label" for="new-file-path">相对路径（自动补全 .md）</label>
-        <input id="new-file-path" type="text" class="input" placeholder="例如：sched/cfs-notes.md">
+        <label class="field-label" for="new-file-path" data-i18n="modal.newFilePathLabel">相对路径（自动补全 .md）</label>
+        <input id="new-file-path" type="text" class="input" placeholder="例如：sched/cfs-notes.md" data-i18n-placeholder="modal.newFilePathPlaceholder">
         <div id="new-file-error" class="form-error hidden"></div>
       </div>
       <div class="modal-footer">
-        <button class="btn btn-secondary modal-close" data-close="modal-new-file">取消</button>
-        <button id="btn-confirm-new-file" class="btn btn-primary">创建并打开</button>
+        <button class="btn btn-secondary modal-close" data-close="modal-new-file" data-i18n="action.cancel">取消</button>
+        <button id="btn-confirm-new-file" class="btn btn-primary" data-i18n="modal.newFileConfirm">创建并打开</button>
       </div>
     </div>
   </div>

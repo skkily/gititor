@@ -1,4 +1,5 @@
 import { DiffViewController } from "/diff_view.js";
+import { applyDomTranslations, detectInitialLang, getLang, setLang, t } from "/i18n.js";
 
 const state = {
   repoInfo: null,
@@ -43,6 +44,7 @@ function cacheElements() {
     "mode-code-diff",
     "btn-save",
     "btn-commit",
+    "btn-lang",
     "btn-theme",
     "theme-icon-sun",
     "theme-icon-moon",
@@ -116,7 +118,7 @@ async function apiFetch(url, options = {}) {
     data = null;
   }
   if (!res.ok) {
-    const err = new Error((data && data.error) || `请求失败 (${res.status})`);
+    const err = new Error((data && data.error) || t("err.requestFailed", { status: res.status }));
     err.status = res.status;
     err.data = data;
     throw err;
@@ -168,12 +170,13 @@ function syncVisualLayoutUI() {
 
 function initVditor() {
   const isDark = state.theme === "dark";
+  const vditorLang = getLang() === "zh" ? "zh_CN" : "en_US";
   return new Promise((resolve) => {
     state.vditor = new window.Vditor("vditor-mount", {
       cdn: "/vendor/vditor",
       height: "100%",
       mode: "ir",
-      lang: "zh_CN",
+      lang: vditorLang,
       theme: isDark ? "dark" : "classic",
       cache: {
         enable: false,
@@ -239,6 +242,65 @@ function initVditor() {
   });
 }
 
+async function switchLanguage() {
+  const nextLang = getLang() === "zh" ? "en" : "zh";
+  setLang(nextLang);
+  applyDomTranslations(document);
+
+  // Preserve editor content/dirty state when re-mounting Vditor for the new locale.
+  if (state.vditor && state.vditorReady) {
+    const preservedValue = state.vditor.getValue();
+    const preservedDirty = state.isDirty;
+    try {
+      state.vditor.destroy();
+    } catch {
+      // Ignore destroy errors from partially torn down nodes.
+    }
+    state.vditor = null;
+    state.vditorReady = false;
+    state.vditorInitPromise = null;
+    state.vditorSyncedKey = "";
+    document.getElementById("vditor-mount").innerHTML = "";
+
+    if (state.viewMode === "edit" && state.currentPath) {
+      await ensureVditorReady();
+      setEditorContent(preservedValue, false);
+      if (preservedDirty) {
+        state.editorBaseline = state.loadedContent;
+      }
+      state.vditorSyncedKey = `${state.currentPath}:${state.currentSha256}`;
+      setDirty(preservedDirty);
+    }
+  }
+
+  updateRepoUI();
+  setDirty(state.isDirty);
+  if (!state.currentPath) {
+    el["current-file-path"].textContent = t("file.noneSelected");
+  }
+  renderTree();
+  populateRefSelectors(
+    state.commits,
+    state.hasPrevDisk,
+    state.commits.some((c) => c.ref === "WORKING"),
+    false
+  );
+  renderCommitList(
+    state.commits,
+    state.hasPrevDisk,
+    state.commits.some((c) => c.ref === "WORKING")
+  );
+  if (state.viewMode !== "edit" && state.diffCtrl && state.diffCtrl.lastDiffData) {
+    await state.diffCtrl.renderDiff(state.diffCtrl.lastDiffData, {
+      mode: state.viewMode === "code-diff" ? "code" : "visual",
+      visualLayout: state.visualLayout,
+      onlyChanges: state.onlyChanges,
+      codeFormat: state.codeFormat,
+      theme: state.theme,
+    });
+  }
+}
+
 function setSaveStatus(label, cls) {
   el["save-status"].textContent = label;
   el["save-status"].className = `status-pill ${cls}`;
@@ -248,11 +310,11 @@ function setDirty(dirty) {
   state.isDirty = dirty;
   el["btn-save"].disabled = !state.currentPath || (!dirty && !state.isSaving);
   if (dirty) {
-    setSaveStatus("未保存 *", "status-dirty");
+    setSaveStatus(t("status.dirty"), "status-dirty");
   } else if (state.currentPath) {
-    setSaveStatus("已保存", "status-saved");
+    setSaveStatus(t("status.saved"), "status-saved");
   } else {
-    setSaveStatus("就绪", "status-idle");
+    setSaveStatus(t("status.ready"), "status-idle");
   }
 }
 
@@ -278,7 +340,7 @@ function updateRepoUI() {
   const info = state.repoInfo;
   if (!info) return;
   if (!info.isGitRepo) {
-    el["repo-branch"].textContent = "非 Git 目录";
+    el["repo-branch"].textContent = t("repo.notGit");
     el["repo-dirty-badge"].classList.add("hidden");
     el["non-git-notice"].classList.remove("hidden");
     el["btn-commit"].disabled = true;
@@ -360,7 +422,7 @@ function renderTree() {
 
   renderNodes(state.tree, el["file-tree"]);
   if (!el["file-tree"].hasChildNodes()) {
-    el["file-tree"].innerHTML = `<div style="padding:14px;color:var(--text-subtle);font-size:12px;text-align:center">没有匹配的 .md 文档</div>`;
+    el["file-tree"].innerHTML = `<div style="padding:14px;color:var(--text-subtle);font-size:12px;text-align:center">${escapeHtml(t("files.empty"))}</div>`;
   }
 }
 
@@ -408,7 +470,7 @@ function setEditorContent(markdown, preserveScroll = false) {
 async function openFile(relPath, options = {}) {
   if (!relPath) return;
   if (state.isDirty && relPath !== state.currentPath && !options.skipConfirm) {
-    const ok = window.confirm(`当前文档 ${state.currentPath} 有未保存修改，确定切换吗？`);
+    const ok = window.confirm(t("confirm.switchDirty", { path: state.currentPath }));
     if (!ok) return;
   }
 
@@ -442,7 +504,7 @@ async function saveCurrentFile(force = false) {
   if (!state.currentPath || !state.vditorReady) return;
   const content = state.vditor.getValue();
   state.isSaving = true;
-  setSaveStatus("保存中…", "status-idle");
+  setSaveStatus(t("status.saving"), "status-idle");
   el["btn-save"].disabled = true;
 
   try {
@@ -461,7 +523,7 @@ async function saveCurrentFile(force = false) {
     state.vditorSyncedKey = `${state.currentPath}:${state.currentSha256}`;
     setDirty(false);
     hideBanner();
-    toast("已保存到磁盘");
+    toast(t("toast.saved"));
     await Promise.all([refreshRepoInfo(), refreshTree(), refreshFileLog()]);
     if (
       state.viewMode !== "edit" &&
@@ -471,17 +533,17 @@ async function saveCurrentFile(force = false) {
     }
   } catch (err) {
     if (err.status === 409 && err.data && err.data.conflict) {
-      setSaveStatus("存在冲突", "status-conflict");
+      setSaveStatus(t("status.conflict"), "status-conflict");
       showBanner(
-        "保存冲突：文件在外部已被修改（例如 AI 刚写入了新内容）。",
+        t("banner.saveConflict"),
         [
           {
-            label: "查看外部改动",
+            label: t("banner.viewExternal"),
             primary: true,
             onClick: () => openDiffPreset("HEAD", "WORKING", "visual-diff"),
           },
           {
-            label: "放弃本地并加载最新",
+            label: t("banner.discardAndLoad"),
             onClick: () => {
               state.loadedContent = err.data.latestContent;
               state.currentSha256 = err.data.latestSha256;
@@ -493,18 +555,18 @@ async function saveCurrentFile(force = false) {
               }
               setDirty(false);
               hideBanner();
-              toast("已加载磁盘最新版本");
+              toast(t("toast.loadedDiskLatest"));
             },
           },
           {
-            label: "强制覆盖磁盘",
+            label: t("banner.forceOverwrite"),
             onClick: () => saveCurrentFile(true),
           },
         ],
         true
       );
     } else {
-      setSaveStatus("保存失败", "status-conflict");
+      setSaveStatus(t("status.saveFailed"), "status-conflict");
       toast(err.message, true);
     }
   } finally {
@@ -527,9 +589,9 @@ function populateRefSelectors(commits, hasPrevDisk, hasWorkingChanges, resetDefa
 
   const opts = [];
   if (hasPrevDisk) {
-    opts.push({ value: "PREV_DISK", label: "PREV_DISK · 上次磁盘版本" });
+    opts.push({ value: "PREV_DISK", label: t("git.optPrevDisk") });
   }
-  opts.push({ value: "WORKING", label: "WORKING · 当前工作区" });
+  opts.push({ value: "WORKING", label: t("git.optWorking") });
 
   const realCommits = commits.filter((c) => !c.isVirtual);
   if (realCommits.length >= 1) {
@@ -541,7 +603,7 @@ function populateRefSelectors(commits, hasPrevDisk, hasWorkingChanges, resetDefa
   for (const c of realCommits) {
     opts.push({ value: c.ref, label: `${c.shortRef} · ${c.message.slice(0, 26)}` });
   }
-  opts.push({ value: "EMPTY", label: "EMPTY · 空文档" });
+  opts.push({ value: "EMPTY", label: t("git.optEmpty") });
 
   const build = (selectEl, selected) => {
     selectEl.innerHTML = "";
@@ -585,7 +647,7 @@ function renderCommitList(commits, hasPrevDisk, hasWorkingChanges) {
 
   el["commit-list"].innerHTML = "";
   if (commits.length === 0) {
-    el["commit-list"].innerHTML = `<div style="padding:14px;color:var(--text-subtle);font-size:12px;text-align:center">暂无提交记录</div>`;
+    el["commit-list"].innerHTML = `<div style="padding:14px;color:var(--text-subtle);font-size:12px;text-align:center">${escapeHtml(t("git.noCommits"))}</div>`;
     return;
   }
 
@@ -596,11 +658,14 @@ function renderCommitList(commits, hasPrevDisk, hasWorkingChanges) {
 
     const msg = document.createElement("div");
     msg.className = "commit-msg";
-    msg.textContent = c.message;
+    msg.textContent = c.isVirtual
+      ? (c.isUntracked ? t("git.msgWorkingUntracked") : t("git.msgWorkingModified"))
+      : c.message;
 
+    const shortRef = c.isVirtual ? t("git.shortWorking") : c.shortRef;
     const meta = document.createElement("div");
     meta.className = "commit-meta";
-    meta.innerHTML = `<span>${escapeHtml(c.shortRef)} · ${escapeHtml(formatShortDate(c.date))}</span><span><span class="stat-add">+${c.added}</span> <span class="stat-del">-${c.removed}</span></span>`;
+    meta.innerHTML = `<span>${escapeHtml(shortRef)} · ${escapeHtml(formatShortDate(c.date))}</span><span><span class="stat-add">+${c.added}</span> <span class="stat-del">-${c.removed}</span></span>`;
 
     item.appendChild(msg);
     item.appendChild(meta);
@@ -755,7 +820,10 @@ function connectSSE() {
       return;
     }
 
-    const diffSummary = `(+${payload.addedLines || 0} / -${payload.removedLines || 0} 行)`;
+    const diffSummary = t("banner.diffSummary", {
+      added: payload.addedLines || 0,
+      removed: payload.removedLines || 0,
+    });
     await refreshFileLog();
 
     if (!state.isDirty) {
@@ -774,27 +842,27 @@ function connectSSE() {
       const actions = [];
       if (state.hasPrevDisk) {
         actions.push({
-          label: "对比本次改动",
+          label: t("banner.compareLatest"),
           primary: true,
           onClick: () => openDiffPreset("PREV_DISK", "WORKING", "visual-diff"),
         });
       }
       if (state.repoInfo && state.repoInfo.hasHead) {
         actions.push({
-          label: "对比 HEAD",
+          label: t("banner.compareHead"),
           primary: !state.hasPrevDisk,
           onClick: () => openDiffPreset("HEAD", "WORKING", "visual-diff"),
         });
       }
-      actions.push({ label: "关闭", onClick: hideBanner });
-      showBanner(`检测到外部更新 ${diffSummary}，已自动刷新内容。`, actions, false);
+      actions.push({ label: t("action.close"), onClick: hideBanner });
+      showBanner(t("banner.externalReloaded", { summary: diffSummary }), actions, false);
     } else {
-      setSaveStatus("外部已更新", "status-conflict");
+      setSaveStatus(t("status.externalUpdated"), "status-conflict");
       showBanner(
-        `检测到外部更新 ${diffSummary}，但你当前有未保存修改，未自动覆盖。`,
+        t("banner.externalDirty", { summary: diffSummary }),
         [
           {
-            label: "查看外部改动",
+            label: t("banner.viewExternal"),
             primary: true,
             onClick: () =>
               openDiffPreset(
@@ -804,7 +872,7 @@ function connectSSE() {
               ),
           },
           {
-            label: "放弃本地并加载最新",
+            label: t("banner.discardAndLoad"),
             onClick: async () => {
               const latest = await apiFetch(`/api/file?path=${encodeURIComponent(state.currentPath)}&ref=WORKING`);
               state.loadedContent = latest.content;
@@ -817,10 +885,10 @@ function connectSSE() {
               }
               setDirty(false);
               hideBanner();
-              toast("已加载外部最新版本");
+              toast(t("toast.loadedExternalLatest"));
             },
           },
-          { label: "保留本地", onClick: hideBanner },
+          { label: t("banner.keepLocal"), onClick: hideBanner },
         ],
         true
       );
@@ -843,6 +911,10 @@ function bindEvents() {
   el["tab-files"].addEventListener("click", () => switchSidebarTab("files"));
   el["tab-git"].addEventListener("click", () => switchSidebarTab("git"));
   el["file-search"].addEventListener("input", renderTree);
+
+  el["btn-lang"].addEventListener("click", () => {
+    switchLanguage();
+  });
 
   el["btn-theme"].addEventListener("click", () => {
     applyTheme(state.theme === "dark" ? "light" : "dark");
@@ -955,7 +1027,7 @@ function bindEvents() {
       state.repoInfo = await apiFetch("/api/git/init", { method: "POST" });
       updateRepoUI();
       await Promise.all([refreshTree(), refreshFileLog()]);
-      toast("已初始化 Git 仓库");
+      toast(t("toast.gitInitialized"));
     } catch (err) {
       toast(err.message, true);
     }
@@ -969,7 +1041,7 @@ function bindEvents() {
   el["btn-commit"].addEventListener("click", () => {
     el["commit-error"].classList.add("hidden");
     el["commit-message"].value = state.currentPath
-      ? `docs: 更新 ${state.currentPath}`
+      ? t("modal.commitDefaultMsg", { path: state.currentPath })
       : "";
     openModal("modal-commit");
     el["commit-message"].focus();
@@ -980,7 +1052,7 @@ function bindEvents() {
     const msg = el["commit-message"].value.trim();
     const scope = document.querySelector('input[name="commit-scope"]:checked')?.value || "current";
     if (!msg) {
-      el["commit-error"].textContent = "请输入提交信息";
+      el["commit-error"].textContent = t("modal.commitEmptyError");
       el["commit-error"].classList.remove("hidden");
       return;
     }
@@ -996,7 +1068,7 @@ function bindEvents() {
         body: JSON.stringify(payload),
       });
       closeModal("modal-commit");
-      toast(`已提交 ${res.shortSha}: ${res.message}`);
+      toast(t("toast.committed", { sha: res.shortSha, msg: res.message }));
       await Promise.all([refreshRepoInfo(), refreshTree(), refreshFileLog()]);
       if (
         state.viewMode !== "edit" &&
@@ -1022,7 +1094,7 @@ function bindEvents() {
   el["btn-confirm-new-file"].addEventListener("click", async () => {
     const relPath = el["new-file-path"].value.trim();
     if (!relPath) {
-      el["new-file-error"].textContent = "请输入文件名或相对路径";
+      el["new-file-error"].textContent = t("modal.newFileEmptyError");
       el["new-file-error"].classList.remove("hidden");
       return;
     }
@@ -1035,7 +1107,7 @@ function bindEvents() {
       await refreshTree();
       await openFile(res.path, { skipConfirm: true });
       await setViewMode("edit");
-      toast(`已创建 ${res.path}`);
+      toast(t("toast.created", { path: res.path }));
     } catch (err) {
       el["new-file-error"].textContent = err.message;
       el["new-file-error"].classList.remove("hidden");
@@ -1053,7 +1125,7 @@ function bindEvents() {
       if (state.currentPath && state.isDirty) {
         saveCurrentFile(false);
       } else if (state.currentPath) {
-        toast("当前内容已保存");
+        toast(t("toast.alreadySaved"));
       }
     }
   });
@@ -1068,6 +1140,7 @@ function bindEvents() {
 
 async function bootstrap() {
   cacheElements();
+  setLang(detectInitialLang());
   state.diffCtrl = new DiffViewController();
   applyTheme(state.theme);
   syncVisualLayoutUI();
@@ -1089,5 +1162,5 @@ async function bootstrap() {
 
 bootstrap().catch((err) => {
   console.error("Bootstrap error:", err);
-  toast(`初始化失败: ${err.message}`, true);
+  toast(t("toast.initFailed", { msg: err.message }), true);
 });

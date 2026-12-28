@@ -1,46 +1,52 @@
+**English** | [简体中文](./README.zh-CN.md)
+
 # Gititor
 
-**Git + [Vditor](https://github.com/Vanessa219/vditor)** —— 一个零运行依赖的本地 Markdown 研究与 Git Diff 工作台。
+**Git + [Vditor](https://github.com/Vanessa219/vditor)** — a zero-dependency local Markdown research and Git diff workbench.
 
-专为「**AI 在外部迭代修改 Markdown + 你在网页端阅读、审查前后版本差异、随时手动微调**」的工作流设计（例如深入剖析 Linux 内核架构、持续演进大纲、对比表格和 Mermaid 图表）。网页端本身不嵌入 AI 对话，保持专注、轻快、与任意外部 AI 工具（CLI / IDE / 编辑器）天然解耦。
+Designed for the workflow of **"letting an external AI iteratively edit local Markdown notes while you review diffs, inspect diagrams/tables, and make manual edits in the browser"** (for example, studying Linux kernel internals with evolving outlines, comparison tables, and Mermaid diagrams). There is no built-in chat panel — Gititor stays focused, lightweight, and decoupled from whichever AI CLI, IDE, or editor you prefer.
 
----
-
-## 核心特性
-
-- **默认进入渲染对比（`HEAD → WORKING`）**
-  - 打开文档默认直接对比最新提交 `HEAD` 与当前工作区 `WORKING`（若文件尚未提交过则为 `EMPTY → WORKING`），随时可在左侧「Git 版本」栏切换 `HEAD~1 → HEAD`、任意历史提交或 `PREV_DISK → WORKING`（仅看最近一次外部写入增量）。
-  - 默认采用阅读更舒适的**单栏**模式，也可一键切换到**左右分栏**视图对照旧/新版本。
-- **语义级分块 Diff（Mermaid & 表格友好）**
-  - 按标题、段落/列表、GFM 表格、代码块与 Mermaid 图进行顶层分块比对，避免对渲染后的 SVG 直接做 HTML Diff 导致错乱。
-  - 修改过的 **Mermaid 图**与 **GFM 表格**自动并排渲染「旧版本 vs 新版本」；宽表格提供独立横向滚动条与**同步横向滚动**，不会挤压列宽。
-  - 自动过滤并在保存时保护未改动的表格（对齐空格 / `-` 数量）与待办清单（`[x]` / `[X]` 空格），避免 Vditor / Lute 重排版污染 `git diff`。
-- **VS Code 风格宽版变更总览进度条（38px）**
-  - 常驻对比视图右侧（在渲染对比与源码对比中均可用），按真实渲染高度以 **绿（新增）/ 黄（修改）/ 红（删除）** 标出全部变更块。
-  - 支持当前视口滑块同步、悬停预览气泡、点击直接定位高亮（与 `↑ 上一处 / ↓ 下一处` 联动）及按住轨道拖动滚动。
-- **源码级对比（Code Diff）**
-  - 集成 [`diff2html`](https://github.com/rtfpessoa/diff2html)，支持并排 / 逐行两种视图，精确检查文本与 Mermaid 语法增删。
-- **简洁单栏编辑模式（Vditor 即时渲染）**
-  - 按需切到 **编辑** 模式（延迟初始化，加快首屏加载），支持即时渲染 / 所见即所得 / 分屏源码、大纲目录、KaTeX 公式、代码高亮、`Ctrl+S` 保存、SHA-256 乐观锁冲突检测及一键 Git 提交。
-- **实时文件监听与 SSE 推送**
-  - 后台轮询监听 `.md` 文件与 `.git` 状态变化（兼容 Linux 与 WSL2 文件系统）。
-  - 若当前无未保存编辑，外部更新后自动平滑刷新并弹出快捷对比横幅；若存在未保存修改，绝不静默覆盖。
-- **零运行依赖、完全离线可用**
-  - 后端仅使用 Python 3.12+ 标准库，前端为 Vanilla ES Modules，无构建步骤；Vditor 与 diff2html 静态资源本地化存放，不依赖外部 CDN。
+![Gititor Screenshot](./docs/screenshot.jpg)
 
 ---
 
-## 环境要求
+## Key Features
 
-- Python `3.10+`（开发验证环境为 `3.12.3`，无需 `pip` 安装第三方包）
+- **Visual Diff First (`HEAD → WORKING`)**
+  - Opens directly into a rendered diff comparing `HEAD` with your working tree (`EMPTY → WORKING` if the file has no commits yet). Switch anytime in the **Git History** sidebar to `HEAD~1 → HEAD`, any commit, or `PREV_DISK → WORKING` (latest external write only).
+  - Defaults to a clean **Inline** reading flow with a one-click toggle to **Split** (side-by-side) view.
+- **Semantic Block-Level Diff (Mermaid & Tables)**
+  - Splits Markdown into top-level blocks (headings, paragraphs/lists, GFM tables, code blocks, and Mermaid diagrams) so diagram diffs never break SVG rendering.
+  - Modified **Mermaid diagrams** and **GFM tables** render side-by-side (*Base vs. Target*) with **synchronized horizontal scrolling** and thin scrollbars so wide tables never crush columns.
+  - Normalizes and preserves untouched formatting (table padding/dashes, checklist spacing/casing) so Vditor/Lute saves don't pollute `git diff`.
+- **Wide VS Code-Style Change Overview Bar (38px)**
+  - Docked on the right side of both Visual Diff and Code Diff, proportionally marking **Added (green)**, **Modified (amber)**, and **Removed (red)** blocks.
+  - Includes a live viewport slider, hover preview tooltip, click-to-jump (synced with `↑ Prev / ↓ Next`), and drag-to-scrub navigation.
+- **Source Code Diff (`diff2html`)**
+  - Integrated [`diff2html`](https://github.com/rtfpessoa/diff2html) view with Split and Unified modes for exact text and Mermaid syntax inspection.
+- **Single-Pane Vditor Editor**
+  - Lazy-initialized when switching to **Edit** mode for faster startup. Supports IR / WYSIWYG / Split editing, document outline, KaTeX math, syntax highlighting, `Ctrl+S` saving, SHA-256 optimistic-lock conflict detection, and one-click Git commits.
+- **Live File Watching & SSE**
+  - Polling watcher tracks `.md` files and `.git` state (works reliably on Linux and WSL2).
+  - Automatically reloads clean files with a non-blocking update banner, and never silently overwrites unsaved edits.
+- **Auto-Detected Bilingual UI (`EN` / `中文`)**
+  - Automatically detects browser language on first visit and lets you toggle between English and Simplified Chinese anytime from the top bar (updating Vditor's toolbar locale as well).
+- **Zero Runtime Dependencies & Offline-Ready**
+  - Pure Python standard-library backend + Vanilla ES Modules frontend with locally vendored Vditor and diff2html assets (no build step, no external CDN required).
+
+---
+
+## Requirements
+
+- Python `3.10+` (verified on `3.12.3`, standard library only)
 - Git `2.20+`
-- `curl` 与 `tar`（仅首次运行 `./scripts/fetch_vendor.sh` 下载前端静态资源时需要）
+- `curl` and `tar` (only needed once to run `./scripts/fetch_vendor.sh`)
 
 ---
 
-## 快速开始
+## Quick Start
 
-### 1. 克隆仓库并拉取前端静态资源（仅首次需要）
+### 1. Clone and fetch local frontend bundles (first time only)
 
 ```bash
 git clone https://github.com/skkily/gititor.git
@@ -48,52 +54,52 @@ cd gititor
 ./scripts/fetch_vendor.sh
 ```
 
-脚本会从官方 npm tarball 提取 `vditor@4.0.1` 与 `diff2html@3.8.32` 到 `static/vendor/`（已加入 `.gitignore`，不入库）。
+This extracts `vditor@4.0.1` and `diff2html@3.8.32` from official npm tarballs into `static/vendor/` (gitignored).
 
-### 2. （可选）生成 Linux 内核示例 Git 仓库
+### 2. (Optional) Generate the demo Linux kernel notes repo
 
 ```bash
 ./scripts/create_demo_repo.sh
 ```
 
-这会在 `./demo-notes` 生成一个带 3 次提交 + 1 处未提交草稿的示例仓库，包含 Mermaid 架构图、状态机、四级页表流程图与表格变更，便于立即体验。
+Creates `./demo-notes` with 3 commits and 1 unstaged draft featuring Mermaid architecture diagrams, state diagrams, page-table flowcharts, and table diffs.
 
-### 3. 启动工作台
+### 3. Start the server
 
 ```bash
-# 若 ./demo-notes 存在则默认打开它
+# Opens ./demo-notes by default if present
 python3 server.py
 
-# 或指向任意你自己的 Git 笔记仓库
+# Or point to any local Git notes repository
 python3 server.py --dir /path/to/your/notes --port 8765
 ```
 
-浏览器打开终端输出的地址（默认 `http://127.0.0.1:8765`）。
+Open the URL printed in the terminal (default: `http://127.0.0.1:8765`).
 
 ---
 
-## 推荐工作流
+## Recommended Workflow
 
-1. **初始化大纲**：在你的笔记目录执行 `git init`，让 AI 写出初始大纲 `.md` 并提交为首个 commit。
-2. **启动 Gititor**：运行 `python3 server.py --dir /path/to/notes`。
-3. **与外部 AI 多轮对话**：让 AI 逐步深入并修改本地 `.md` 文件（补充子系统、表格、Mermaid 图等）。
-4. **在网页端实时审查**：默认就在 `HEAD → WORKING` 渲染对比视图中实时看到新增/修改/删除的块，结合右侧 38px 进度条快速浏览与定位；也可点顶部横幅「对比本次改动」只看最近一次外部写入（`PREV_DISK → WORKING`）。
-5. **手动微调与提交**：切到 **编辑** 模式直接修改并 `Ctrl+S` 保存；消化完成后点击右上角 **Git 提交** 固化里程碑，继续下一轮深入。
+1. **Create a repo and outline**: Run `git init` in your notes directory, have your AI create an initial outline `.md`, and commit it.
+2. **Launch Gititor**: Run `python3 server.py --dir /path/to/notes`.
+3. **Iterate with AI externally**: Ask your AI tool to expand sections, add comparison tables, and draw Mermaid diagrams directly into the `.md` files.
+4. **Review live diffs in the browser**: Inspect `HEAD → WORKING` changes block-by-block with the 38px overview bar, or click **Compare latest** in the update banner for `PREV_DISK → WORKING`.
+5. **Refine and commit**: Switch to **Edit** to tweak wording and press `Ctrl+S`, then click **Commit** to save a milestone before diving deeper.
 
 ---
 
-## 命令行参数
+## CLI Options
 
-| 参数 | 默认值 | 说明 |
+| Flag | Default | Description |
 | --- | --- | --- |
-| `--dir` | `./demo-notes`（若存在）或当前目录 | 目标 Markdown / Git 仓库路径 |
-| `--host` | `127.0.0.1` | 绑定监听地址 |
-| `--port` | `8765` | 监听端口 |
-| `--poll` | `0.5` | 文件与 Git 状态轮询间隔（秒） |
+| `--dir` | `./demo-notes` (if present) or cwd | Target Markdown / Git repository directory |
+| `--host` | `127.0.0.1` | Bind host |
+| `--port` | `8765` | Bind port |
+| `--poll` | `0.5` | File & Git polling interval (seconds) |
 
 ---
 
-## 运行测试
+## Running Tests
 
 ```bash
 python3 -m unittest discover -s tests -v
@@ -101,43 +107,47 @@ python3 -m unittest discover -s tests -v
 
 ---
 
-## 项目结构
+## Project Structure
 
 ```text
 gititor/
-├── server.py                  # 启动入口（ThreadingHTTPServer）
+├── server.py                  # Entry point (ThreadingHTTPServer)
 ├── app/
-│   ├── git_service.py         # 安全路径校验、原子读写、Git 日志/对比/提交
-│   ├── md_diff.py             # Markdown 语义分块、去噪对比与格式保护
-│   ├── watcher.py             # 文件与 Git 状态轮询器 + SSE 广播 + PREV_DISK 快照
-│   └── handlers.py            # REST API、SSE 事件流、静态资源服务
+│   ├── git_service.py         # Safe paths, atomic I/O, Git log/diff/commit
+│   ├── md_diff.py             # Markdown block parser, noise filtering & format preservation
+│   ├── watcher.py             # Polling watcher, SSE broadcaster & PREV_DISK snapshots
+│   └── handlers.py            # REST API, SSE stream & static file server
 ├── static/
-│   ├── index.html             # 单页工作台结构
-│   ├── styles.css             # 浅色/深色主题、分栏/单栏 Diff 与进度条样式
-│   ├── app.js                 # 状态管理、延迟初始化 Vditor、Git 面板、SSE 同步
-│   ├── diff_view.js           # 渲染对比（单栏/左右分栏）与源码对比控制器
-│   └── vendor/                # 本地化 Vditor 与 diff2html（通过脚本拉取，不入库）
+│   ├── index.html             # Single-page workbench shell
+│   ├── styles.css             # Light/dark themes, inline/split diff & overview bar styles
+│   ├── i18n.js                # Browser-detected EN/ZH localization dictionary
+│   ├── app.js                 # App state, lazy Vditor init, Git panel & SSE sync
+│   ├── diff_view.js           # Visual Diff (inline/split) & Code Diff controller
+│   └── vendor/                # Locally fetched Vditor & diff2html (gitignored)
+├── docs/
+│   └── screenshot.jpg         # README screenshot
 ├── scripts/
-│   ├── fetch_vendor.sh        # 拉取官方 npm 静态资源包
-│   └── create_demo_repo.sh    # 生成 Linux 内核示例 Git 仓库
+│   ├── fetch_vendor.sh        # Fetches official npm static assets
+│   └── create_demo_repo.sh    # Generates sample Linux kernel Git repo
 ├── tests/
-│   ├── test_md_diff.py        # Markdown 分块、语义 Diff 与格式保护单元测试
-│   └── test_api.py            # HTTP API、冲突检测、Git 操作与 DOM 一致性测试
-├── LICENSE                    # MIT 开源协议
-└── README.md
+│   ├── test_md_diff.py        # Block diff & formatting preservation unit tests
+│   └── test_api.py            # API, Git, conflict, DOM & i18n parity tests
+├── LICENSE                    # MIT License
+├── README.md                  # English README
+└── README.zh-CN.md            # Simplified Chinese README
 ```
 
 ---
 
-## 致谢与开源引用
+## Acknowledgements
 
-本项目在设计上直接基于并集成以下优秀开源项目（均通过官方发布包本地化引入，未修改上游源码）：
+Gititor builds directly on these open-source projects (vendored from official releases without modifying upstream source code):
 
-- **[Vanessa219/vditor](https://github.com/Vanessa219/vditor)**（[MIT License](https://github.com/Vanessa219/vditor/blob/master/LICENSE)）— 提供核心 Markdown 编辑器与渲染引擎（IR / WYSIWYG / SV 模式、Lute 解析、Mermaid 图表、KaTeX 公式、代码高亮与文档大纲）。
-- **[rtfpessoa/diff2html](https://github.com/rtfpessoa/diff2html)**（[MIT License](https://github.com/rtfpessoa/diff2html/blob/main/LICENSE)）— 提供源码级并排 / 逐行 Diff 视图渲染。
+- **[Vanessa219/vditor](https://github.com/Vanessa219/vditor)** ([MIT License](https://github.com/Vanessa219/vditor/blob/master/LICENSE)) — Markdown editor and rendering engine (IR / WYSIWYG / SV, Lute, Mermaid, KaTeX, syntax highlighting, and outline).
+- **[rtfpessoa/diff2html](https://github.com/rtfpessoa/diff2html)** ([MIT License](https://github.com/rtfpessoa/diff2html/blob/main/LICENSE)) — Side-by-side and unified source diff renderer.
 
 ---
 
-## 开源协议
+## License
 
-本项目基于 [MIT License](./LICENSE) 开源。
+Released under the [MIT License](./LICENSE).

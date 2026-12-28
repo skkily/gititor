@@ -518,6 +518,7 @@ class GitService:
                     "added": added,
                     "removed": removed,
                     "isVirtual": True,
+                    "isUntracked": not head_data["exists"],
                 },
             )
 

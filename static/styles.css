@@ -277,6 +277,13 @@ html, body {
   background: var(--surface-hover);
 }
 
+.btn-lang {
+  min-width: 42px;
+  padding: 0 8px;
+  font-size: 12px;
+  font-family: var(--font-mono);
+}
+
 .icon-btn {
   width: 30px;
   height: 30px;
@@ -947,30 +954,6 @@ html, body {
   user-select: none;
   z-index: 10;
 }
-
-.overview-legend {
-  height: 24px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  border-bottom: 1px solid var(--border);
-  flex-shrink: 0;
-}
-
-.ov-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-}
-
-.ov-add { background: #22c55e; }
-.ov-mod { background: #f59e0b; }
-.ov-del { background: #ef4444; }
-
-html[data-theme="dark"] .ov-add { background: #2ea043; }
-html[data-theme="dark"] .ov-mod { background: #e3b341; }
-html[data-theme="dark"] .ov-del { background: #f85149; }
 
 .overview-track {
   flex: 1;
