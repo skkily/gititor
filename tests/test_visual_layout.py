@@ -375,3 +375,91 @@ class TestListItemDiff(unittest.TestCase):
         self.assertEqual(info["modified"], 0)
         self.assertEqual(info["addedStart"], "3")
         self.assertEqual(info["addedItems"], ["Third", "Fourth"])
+
+
+@unittest.skipUnless(sync_playwright, "Install Playwright and Chromium for layout checks")
+class TestReloadAndWebCommit(unittest.TestCase):
+    def _setup_server(self, root: Path):
+        server, watcher = build_server(root, port=0, poll_interval=0.2)
+        watcher.start()
+        self.addCleanup(watcher.stop)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        pw = sync_playwright().start()
+        self.addCleanup(pw.stop)
+        browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM_EXECUTABLE"))
+        self.addCleanup(browser.close)
+        page = browser.new_page(viewport={"width": 1440, "height": 900})
+        return f"http://127.0.0.1:{server.server_port}", page
+
+    def _init_git(self, root: Path, files: dict[str, str]):
+        for name, content in files.items():
+            (root / name).write_text(content, encoding="utf-8")
+        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+        subprocess.run(["git", "config", "user.name", "Test"], cwd=root, check=True)
+        subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=root, check=True)
+        subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+        subprocess.run(["git", "commit", "-qm", "base"], cwd=root, check=True)
+
+    def test_reload_preserves_opened_markdown_file(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        self._init_git(root, {"a-first.md": "# First\n", "z-second.md": "# Second\n"})
+        base_url, page = self._setup_server(root)
+
+        page.goto(base_url, wait_until="domcontentloaded")
+        page.wait_for_function("document.getElementById('current-file-path').textContent === 'a-first.md'")
+        page.locator(".tree-file-row", has_text="z-second.md").click()
+        page.wait_for_function("document.getElementById('current-file-path').textContent === 'z-second.md'")
+        self.assertIn("file=z-second.md", page.url)
+
+        page.reload(wait_until="domcontentloaded")
+        page.wait_for_function("document.getElementById('current-file-path').textContent === 'z-second.md'")
+
+        # Even visiting bare "/" should restore the last opened file from localStorage.
+        page.goto(base_url, wait_until="domcontentloaded")
+        page.wait_for_function("document.getElementById('current-file-path').textContent === 'z-second.md'")
+
+    def test_web_commit_updates_diff_tree_and_badges_without_reload(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        self._init_git(root, {"note.md": "# Note\n\nOriginal paragraph.\n"})
+        (root / "note.md").write_text("# Note\n\nOriginal paragraph.\n\nNew section.\n", encoding="utf-8")
+        base_url, page = self._setup_server(root)
+
+        # Case 1: Modified tracked file
+        page.goto(base_url, wait_until="domcontentloaded")
+        page.wait_for_selector("#diff-visual-container .diff-added")
+        page.click("#btn-commit")
+        page.wait_for_selector("#modal-commit:not(.hidden)")
+        page.click("#btn-confirm-commit")
+        page.wait_for_selector("#modal-commit.hidden", state="attached")
+        page.wait_for_function(
+            """() =>
+                document.getElementById('repo-dirty-badge').classList.contains('hidden') &&
+                document.querySelectorAll('.tree-file-row .git-badge').length === 0 &&
+                document.querySelectorAll('#diff-visual-container .diff-added, #diff-visual-container .diff-modified, #diff-visual-container .diff-removed').length === 0 &&
+                document.querySelectorAll('#overview-markers .overview-marker').length === 0
+            """
+        )
+
+        # Case 2: Brand-new untracked file (starts as EMPTY -> WORKING)
+        (root / "fresh.md").write_text("# Fresh\n\nBrand new note.\n", encoding="utf-8")
+        page.goto(f"{base_url}/?file=fresh.md", wait_until="domcontentloaded")
+        page.wait_for_selector("#diff-visual-container .diff-added")
+        page.click("#btn-commit")
+        page.wait_for_selector("#modal-commit:not(.hidden)")
+        page.click("#btn-confirm-commit")
+        page.wait_for_selector("#modal-commit.hidden", state="attached")
+        page.wait_for_function(
+            """() => {
+                const summary = document.getElementById('diff-ref-summary').textContent || '';
+                return summary.includes('HEAD') &&
+                    !summary.includes('EMPTY') &&
+                    document.querySelectorAll('#diff-visual-container .diff-added').length === 0 &&
+                    document.getElementById('repo-dirty-badge').classList.contains('hidden');
+            }"""
+        )

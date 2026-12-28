@@ -321,6 +321,7 @@ def make_handler_class(ctx: AppContext) -> type[BaseHTTPRequestHandler]:
                     if paths is not None and not isinstance(paths, list):
                         raise BadRequestError("paths 必须是数组")
                     result = ctx.git_service.commit_changes(message, paths=paths)
+                    ctx.watcher.clear_prev_disk(paths)
                     ctx.watcher.scan_once()
                     self._send_json(result)
                     return

@@ -468,6 +468,38 @@ function setEditorContent(markdown, preserveScroll = false) {
   }
 }
 
+function lastFileStorageKey() {
+  return `gititor_last_file:${(state.repoInfo && state.repoInfo.root) || ""}`;
+}
+
+function persistCurrentFile(relPath) {
+  if (!relPath) return;
+  try {
+    localStorage.setItem(lastFileStorageKey(), relPath);
+  } catch {
+    // Ignore storage quota or private-mode errors.
+  }
+  const url = new URL(window.location.href);
+  if (url.searchParams.get("file") !== relPath) {
+    url.searchParams.set("file", relPath);
+    window.history.replaceState(null, "", url.toString());
+  }
+}
+
+function pickInitialFile(files) {
+  if (!files.length) return "";
+  const available = new Set(files.map((f) => f.path));
+  const fromUrl = new URLSearchParams(window.location.search).get("file");
+  if (fromUrl && available.has(fromUrl)) return fromUrl;
+  try {
+    const fromStorage = localStorage.getItem(lastFileStorageKey());
+    if (fromStorage && available.has(fromStorage)) return fromStorage;
+  } catch {
+    // Ignore storage read errors.
+  }
+  return files[0].path;
+}
+
 async function openFile(relPath, options = {}) {
   if (!relPath) return;
   if (state.isDirty && relPath !== state.currentPath && !options.skipConfirm) {
@@ -477,6 +509,7 @@ async function openFile(relPath, options = {}) {
 
   const data = await apiFetch(`/api/file?path=${encodeURIComponent(relPath)}&ref=WORKING`);
   state.currentPath = data.path;
+  persistCurrentFile(data.path);
   state.loadedContent = data.content || "";
   state.currentSha256 = data.sha256 || "";
   state.hasPrevDisk = Boolean(data.hasPrevDisk);
@@ -502,7 +535,7 @@ async function openFile(relPath, options = {}) {
 }
 
 async function saveCurrentFile(force = false) {
-  if (!state.currentPath || !state.vditorReady) return;
+  if (!state.currentPath || !state.vditorReady) return false;
   const content = state.vditor.getValue();
   state.isSaving = true;
   setSaveStatus(t("status.saving"), "status-idle");
@@ -532,6 +565,7 @@ async function saveCurrentFile(force = false) {
     ) {
       await runDiff(state.baseRef, state.targetRef);
     }
+    return true;
   } catch (err) {
     if (err.status === 409 && err.data && err.data.conflict) {
       setSaveStatus(t("status.conflict"), "status-conflict");
@@ -570,6 +604,7 @@ async function saveCurrentFile(force = false) {
       setSaveStatus(t("status.saveFailed"), "status-conflict");
       toast(err.message, true);
     }
+    return false;
   } finally {
     state.isSaving = false;
     el["btn-save"].disabled = !state.currentPath || !state.isDirty;
@@ -794,6 +829,8 @@ function connectSSE() {
   es.addEventListener("git_changed", async (evt) => {
     try {
       const payload = JSON.parse(evt.data);
+      const prevHead = (state.repoInfo && state.repoInfo.headShortSha) || "";
+      const prevDirty = state.repoInfo ? state.repoInfo.dirtyCount : -1;
       if (state.repoInfo) {
         state.repoInfo = { ...state.repoInfo, ...payload };
         updateRepoUI();
@@ -801,8 +838,16 @@ function connectSSE() {
         await refreshRepoInfo();
       }
       await refreshTree();
+      const headChanged = Boolean(payload.headShortSha && payload.headShortSha !== prevHead);
+      const dirtyChanged = payload.dirtyCount !== prevDirty;
       if (state.currentPath) {
-        await refreshFileLog();
+        await refreshFileLog(headChanged && (state.targetRef === "WORKING" || state.baseRef === "WORKING"));
+        const refsInvolveLive =
+          ["HEAD", "HEAD~1", "WORKING", "EMPTY", "PREV_DISK"].includes(state.baseRef) ||
+          ["HEAD", "HEAD~1", "WORKING"].includes(state.targetRef);
+        if (state.viewMode !== "edit" && (headChanged || dirtyChanged) && refsInvolveLive) {
+          await runDiff(state.baseRef, state.targetRef);
+        }
       }
     } catch {
       await refreshRepoInfo();
@@ -1060,6 +1105,10 @@ function bindEvents() {
     el["btn-confirm-commit"].disabled = true;
     el["commit-error"].classList.add("hidden");
     try {
+      if (state.isDirty && state.currentPath && state.vditorReady) {
+        const saved = await saveCurrentFile(false);
+        if (!saved) return;
+      }
       const payload = {
         message: msg,
         paths: scope === "current" && state.currentPath ? [state.currentPath] : null,
@@ -1069,13 +1118,14 @@ function bindEvents() {
         body: JSON.stringify(payload),
       });
       closeModal("modal-commit");
+      hideBanner();
       toast(t("toast.committed", { sha: res.shortSha, msg: res.message }));
-      await Promise.all([refreshRepoInfo(), refreshTree(), refreshFileLog()]);
-      if (
-        state.viewMode !== "edit" &&
-        (state.baseRef === "WORKING" || state.targetRef === "WORKING")
-      ) {
-        await runDiff(state.baseRef, state.targetRef);
+      await Promise.all([refreshRepoInfo(), refreshTree()]);
+      if (state.currentPath) {
+        await refreshFileLog(true);
+        if (state.viewMode !== "edit") {
+          await runDiff(state.baseRef, state.targetRef);
+        }
       }
     } catch (err) {
       el["commit-error"].textContent = err.message;
@@ -1151,7 +1201,7 @@ async function bootstrap() {
 
   const files = flattenFiles(state.tree);
   if (files.length > 0) {
-    await openFile(files[0].path, { skipConfirm: true });
+    await openFile(pickInitialFile(files), { skipConfirm: true });
   } else {
     el["empty-state"].classList.remove("hidden");
     el["editor-pane"].classList.add("hidden");

@@ -127,13 +127,15 @@ class TestWorkbenchAPI(unittest.TestCase):
 
     def test_git_log_diff_and_commit(self) -> None:
         qpath = urllib.parse.quote(self.zh_name)
-        # Modify working file so WORKING virtual entry appears
+        # Modify working file so WORKING virtual entry appears and PREV_DISK snapshot is recorded
         doc = self.repo / self.zh_name
         doc.write_text(doc.read_text(encoding="utf-8") + "\n## 临时小节\n", encoding="utf-8")
+        self.watcher.scan_once()
 
         code, log_data, _ = self._req(f"/api/git/log?path={qpath}")
         self.assertEqual(code, 200)
         self.assertTrue(log_data["hasWorkingChanges"])
+        self.assertTrue(log_data["hasPrevDisk"])
         self.assertEqual(log_data["commits"][0]["ref"], "WORKING")
         self.assertEqual(len(log_data["commits"]), 3)  # WORKING + 2 commits
 
@@ -162,6 +164,7 @@ class TestWorkbenchAPI(unittest.TestCase):
         code, log_after, _ = self._req(f"/api/git/log?path={qpath}")
         self.assertEqual(code, 200)
         self.assertFalse(log_after["hasWorkingChanges"])
+        self.assertFalse(log_after["hasPrevDisk"])
         self.assertEqual(len(log_after["commits"]), 3)
 
     def test_path_traversal_and_static_assets(self) -> None:

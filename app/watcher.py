@@ -7,7 +7,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from app.git_service import GitService, count_line_diff, sha256_text
+from app.git_service import BadRequestError, GitService, count_line_diff, resolve_safe_path, sha256_text
 
 
 def _file_sig(path: Path) -> tuple[int, int] | None:
@@ -137,6 +137,19 @@ class RepoWatcher:
     def get_prev_disk(self, rel_path: str) -> str | None:
         with self._lock:
             return self._prev_disk.get(rel_path)
+
+    def clear_prev_disk(self, paths: list[str] | None = None) -> None:
+        """Clear stale PREV_DISK snapshots after a commit."""
+        with self._lock:
+            if not paths:
+                self._prev_disk.clear()
+                return
+            for p in paths:
+                try:
+                    _, norm_rel = resolve_safe_path(self.git_service.root_dir, p)
+                except BadRequestError:
+                    continue
+                self._prev_disk.pop(norm_rel, None)
 
     def has_prev_disk(self, rel_path: str) -> bool:
         with self._lock:
