@@ -4,7 +4,7 @@
 
 **Git + [Vditor](https://github.com/Vanessa219/vditor)** — a zero-dependency local Markdown research and Git diff workbench.
 
-Review your AI assistant’s Markdown edits as rendered pages. Leave a comment on a line, let the assistant reply through the [local API](#line-comments-outline-and-local-api), then check the changes and commit from the browser.
+Review your AI assistant’s Markdown edits as rendered pages. Select text and add a comment, let the assistant reply through the [local API](#line-comments-outline-and-local-api), then check the changes and commit from the browser.
 
 ![Visual Diff showing an observing plan, a revised exposure table, an open line comment and a resolved discussion](./docs/review-en.png)
 
@@ -111,7 +111,7 @@ The tree shows nested folders containing Markdown files. Filter by relative path
 
 ## Line comments, outline and local API
 
-In **Visual Diff**, hover over a paragraph, quote, table row or code line and click **+**. Check the revision, source line and excerpt before saving. You can also open **Comments** and choose **Add line comment** to enter a line number. Lines are numbered from 1 in the Markdown source. Diagrams default to the opening fence, which you can adjust before saving.
+In **Visual Diff**, select text and click **Add comment** in the diff toolbar. The button stays visible. Clicking it without a selection prompts you to select text first. You can select across paragraphs within one revision. The comment links to the first Markdown source line of the selection. Saving leaves the side panel open or closed as you had it.
 
 - Select **Comments** or **Outline** to open the panel. Click the active tab again, choose **Close panel** or press Esc to dismiss it. The count shows open comments for this file. Open comments, completed comments and Git history collapse independently. Click a line number or heading to jump there, expanding hidden context if needed.
 - Comments and source excerpts live in a local SQLite database keyed by the absolute workspace path. The default directory is `${XDG_STATE_HOME:-~/.local/state}/gititor`. Set `GITITOR_STATE_DIR` to change it. Adding a comment leaves Markdown files and Git history untouched.
@@ -135,7 +135,7 @@ curl -sS -X PATCH "$base/api/comments/<id>" -H 'Content-Type: application/json' 
   -d '{"version":1,"reply":"Added evidence and checked the diagram","status":"done"}'
 ```
 
-The original `line` and `sha256` stay fixed. Read the current document with `GET /api/file?path=notes.md&ref=WORKING` before editing. When revisions differ, verify the position using `quote`, `previousLine` and `nextLine`. The UI relocates unambiguous matches and flags uncertain ones. On HTTP 409, read the latest version before retrying. Server-sent events keep browser comments up to date.
+Browser comments store the visible selection in `selectedText` and the full first Markdown source line in `quote`. For older comments and API comments with only a line number, `selectedText` is empty. The original `line` and `sha256` stay fixed. Read the current document with `GET /api/file?path=notes.md&ref=WORKING` before editing. When revisions differ, verify the position using `quote`, `previousLine` and `nextLine`. The UI relocates unambiguous matches and flags uncertain ones. On HTTP 409, read the latest version before retrying. Server-sent events keep browser comments up to date.
 
 ---
 

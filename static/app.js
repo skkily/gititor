@@ -76,6 +76,7 @@ function cacheElements() {
     "editor-pane",
     "diff-pane",
     "visual-layout-toggle",
+    "new-comment",
     "btn-visual-split",
     "btn-visual-inline",
     "wrap-only-changes",
@@ -730,9 +731,11 @@ async function setViewMode(mode) {
   el["editor-pane"].classList.toggle("hidden", !isEdit);
   el["diff-pane"].classList.toggle("hidden", isEdit);
   document.getElementById("review-tools").classList.toggle("hidden", mode !== "visual-diff");
+  el["new-comment"].classList.toggle("hidden", mode !== "visual-diff");
   el["visual-layout-toggle"].classList.toggle("hidden", mode !== "visual-diff");
   el["wrap-only-changes"].classList.toggle("hidden", mode !== "visual-diff");
   el["code-format-toggle"].classList.toggle("hidden", mode !== "code-diff");
+  document.querySelectorAll(".diff-toolbar [data-visual-only]").forEach((s) => s.classList.toggle("hidden", mode !== "visual-diff"));
 
   if (isEdit) {
     await ensureVditorReady();

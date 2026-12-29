@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sqlite3
 import subprocess
 import tempfile
 import threading
@@ -12,6 +13,7 @@ import unittest
 import urllib.error
 import urllib.parse
 import urllib.request
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -51,6 +53,7 @@ class TestWorkbenchAPI(unittest.TestCase):
 
         state = tempfile.TemporaryDirectory()
         self.addCleanup(state.cleanup)
+        self.state_dir = Path(state.name)
         with patch.dict(os.environ, GITITOR_STATE_DIR=state.name):
             self.server, self.watcher = build_server(self.repo, host="127.0.0.1", port=0, poll_interval=5.0)
         port = self.server.server_address[1]
@@ -105,6 +108,28 @@ class TestWorkbenchAPI(unittest.TestCase):
         self.assertEqual(self._req(url, "PATCH", {"status": "open"})[1]["text"], "检查术语")
         self.assertEqual(self._req("/api/info")[1]["dirtyCount"], 0)
         self.assertEqual(list(self.repo.glob("*.sqlite3")), [])
+
+    def test_review_selection_and_legacy_database(self):
+        from app.git_service import sha256_text
+
+        db = self.state_dir / (sha256_text(str(self.repo.resolve())) + ".sqlite3")
+        with closing(sqlite3.connect(db)) as conn, conn:
+            conn.execute("""CREATE TABLE comments (
+                id TEXT PRIMARY KEY, path TEXT, ref TEXT, line INTEGER, sha256 TEXT, quote TEXT,
+                previousLine TEXT, nextLine TEXT, text TEXT, reply TEXT DEFAULT '',
+                status TEXT DEFAULT 'open', version INTEGER DEFAULT 1, createdAt TEXT, updatedAt TEXT
+            )""")
+            conn.execute("INSERT INTO comments (id,path,quote,text) VALUES ('old',?,'# 大纲','原批注')",
+                         (self.zh_name,))
+        code, legacy, _ = self._req("/api/comments/old")
+        self.assertEqual((code, legacy["quote"], legacy["selectedText"]), (200, "# 大纲", ""))
+        self.assertEqual(self._req("/api/comments/old", "PATCH", {"status": "done"})[1]["text"], "原批注")
+        body = {"path": self.zh_name, "line": 11, "text": "术语", "selectedText": "内存"}
+        code, item, _ = self._req("/api/comments", "POST", body)
+        self.assertEqual((code, item["selectedText"], item["quote"]), (201, "内存", "| MM | 内存 |"))
+        self.assertEqual(self._req("/api/comments/" + item["id"])[1]["selectedText"], "内存")
+        for invalid in (123, "a" * 16001):
+            self.assertEqual(self._req("/api/comments", "POST", body | {"selectedText": invalid})[0], 400)
 
     def test_review_validation_and_historical_versions(self):
         path = urllib.parse.quote(self.zh_name)

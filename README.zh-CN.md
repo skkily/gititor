@@ -4,7 +4,7 @@
 
 **Git + [Vditor](https://github.com/Vanessa219/vditor)** —— 一个零运行依赖的本地 Markdown 研究与 Git Diff 工作台。
 
-让外部 AI 修改本地 Markdown，在浏览器里直接审阅渲染结果。你可以对某一行提出意见，让 AI 通过[本地 API](#行批注大纲和本地-api) 读取并回复批注，确认修改后再提交到 Git。
+让外部 AI 修改本地 Markdown，在浏览器里直接审阅渲染结果。你可以框选文字提出意见，让 AI 通过[本地 API](#行批注大纲和本地-api) 读取并回复批注，确认修改后再提交到 Git。
 
 ![单栏审阅天文观测计划，右侧显示待处理的行批注和已完成的曝光时间讨论](./docs/review-zh.png)
 
@@ -111,7 +111,7 @@ python3 server.py --dir /path/to/your/notes --port 8765
 
 ## 行批注、大纲和本地 API
 
-在**渲染对比**中，把鼠标移到正文、引用、表格行或代码上，点击左侧 **+**。核对版本、源码行号和原文后保存。也可以打开**批注**，点击**添加行批注**并直接填写行号。行号从 1 开始，按 Markdown 源码计算。图默认定位到图块起始行，可在保存前调整。
+在**渲染对比**中框选文字，再点击工具栏的**添加批注**。按钮始终显示。没有选中文字时，点击只会提示先框选。可在同一版本内跨段选择，批注定位到选区起始的 Markdown 源码行。保存后，侧栏保持原来的开合状态。
 
 - 点击**批注**或**大纲**展开面板。再次点击当前标签、点击「收起侧栏」或按 Esc 即可关闭。批注旁只显示当前文件的待处理条数。待处理、已完成和左侧 Git 提交历史可以分别折叠。点击批注行号或大纲标题跳转，必要时自动展开未改动内容。
 - 批注及原文片段保存在本机 SQLite 数据库，按工作目录的绝对路径隔离。默认目录为 `${XDG_STATE_HOME:-~/.local/state}/gititor`，可用 `GITITOR_STATE_DIR` 指定其他目录。批注不会改写 Markdown 或触发 Git 提交。
@@ -135,7 +135,7 @@ curl -sS -X PATCH "$base/api/comments/<id>" -H 'Content-Type: application/json' 
   -d '{"version":1,"reply":"已补充依据并检查图示","status":"done"}'
 ```
 
-原始 `line` 和 `sha256` 保持不变。修改文档前，先用 `GET /api/file?path=notes.md&ref=WORKING` 核对当前内容。版本变化后需根据 `quote`、`previousLine` 和 `nextLine` 再确认位置。页面会尝试重新定位，无法唯一定位时保留原文并提示。若创建或更新返回 HTTP 409，请重新读取再操作。页面会通过 SSE 自动接收批注变更。
+网页创建的批注在 `selectedText` 中保存选中的可见文字，`quote` 保留起始行完整的 Markdown 源码。旧批注或只指定行号的 API 批注中，`selectedText` 为空。原始 `line` 和 `sha256` 保持不变。修改文档前，先用 `GET /api/file?path=notes.md&ref=WORKING` 核对当前内容。版本变化后需根据 `quote`、`previousLine` 和 `nextLine` 再确认位置。页面会尝试重新定位，无法唯一定位时保留原文并提示。若创建或更新返回 HTTP 409，请重新读取再操作。页面会通过 SSE 自动接收批注变更。
 
 ---
 

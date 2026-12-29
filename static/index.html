@@ -49,6 +49,7 @@
         <button id="btn-commit" class="btn btn-primary" title="提交到 Git 仓库" data-i18n="action.commit" data-i18n-title="action.commitTitle">
           Git 提交
         </button>
+        <div class="divider-v"></div>
         <button id="btn-lang" class="btn btn-secondary btn-lang" title="切换语言 / Switch Language" data-i18n-title="action.langTitle">EN</button>
         <button id="btn-theme" class="icon-btn" title="切换浅色/深色主题" aria-label="切换主题" data-i18n-title="action.themeTitle" data-i18n-aria="action.themeAria">
           <svg id="theme-icon-sun" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -155,14 +156,17 @@
                 <input id="chk-only-changes" type="checkbox">
                 <span data-i18n="diff.onlyChanges">仅看改动</span>
               </label>
-              <div id="review-tools" class="segmented segmented-sm">
-                <button id="toggle-outline" disabled class="seg-btn" aria-expanded="false" aria-controls="review-panel" data-i18n="review.outline">大纲</button>
-                <button id="toggle-comments" disabled class="seg-btn" aria-expanded="false" aria-controls="review-panel"><span data-i18n="review.comments">批注</span> <span id="comment-count" class="hidden"></span></button>
-              </div>
               <div id="code-format-toggle" class="segmented segmented-sm hidden">
                 <button id="btn-code-sbs" class="seg-btn active" data-format="side-by-side" data-i18n="diff.codeSideBySide">并排</button>
                 <button id="btn-code-line" class="seg-btn" data-format="line-by-line" data-i18n="diff.codeLineByLine">逐行</button>
               </div>
+              <span class="toolbar-sep" data-visual-only></span>
+              <button type="button" id="new-comment" class="btn btn-sm btn-secondary" data-i18n="review.add" aria-haspopup="dialog">添加批注</button>
+              <div id="review-tools" class="segmented segmented-sm">
+                <button id="toggle-outline" disabled class="seg-btn" aria-expanded="false" aria-controls="review-panel" data-i18n="review.outline">大纲</button>
+                <button id="toggle-comments" disabled class="seg-btn" aria-expanded="false" aria-controls="review-panel"><span data-i18n="review.comments">批注</span> <span id="comment-count" class="hidden"></span></button>
+              </div>
+              <span class="toolbar-sep"></span>
               <div id="diff-nav" class="diff-nav">
                 <button id="btn-diff-prev" class="btn btn-sm btn-secondary" title="上一处改动" data-i18n="diff.prev" data-i18n-title="diff.prevTitle">↑ 上一处</button>
                 <span id="diff-nav-counter" class="nav-counter">0 / 0</span>
@@ -186,7 +190,6 @@
                 <div id="overview-tooltip" class="overview-tooltip hidden"></div>
               </aside>
             </div>
-            <button type="button" id="line-comment" class="hidden" data-i18n-title="review.add" data-i18n-aria="review.add">+</button>
             <aside id="review-panel" class="review-panel hidden">
               <div class="review-heading">
                 <strong id="review-title"></strong>
@@ -194,7 +197,6 @@
               </div>
               <nav id="review-outline"></nav>
               <div id="review-comments">
-                <button id="new-comment" class="btn btn-secondary btn-sm" data-i18n="review.add">添加行批注</button>
                 <p class="review-hint" data-i18n="review.hint"></p>
                 <details open><summary data-i18n="review.open">待处理</summary><div id="comments-open"></div></details>
                 <details><summary data-i18n="review.done">已完成</summary><div id="comments-done"></div></details>
@@ -209,13 +211,11 @@
   <dialog id="comment-dialog" aria-labelledby="comment-title" class="modal-card">
     <form id="comment-form">
       <div class="modal-header">
-        <h3 id="comment-title" data-i18n="review.add">添加行批注</h3>
+        <h3 id="comment-title" data-i18n="review.add">添加批注</h3>
         <button type="button" class="icon-btn" id="comment-close" data-i18n-aria="action.close">&times;</button>
       </div>
       <div class="modal-body">
-        <label class="comment-location"><span id="comment-ref"></span> · <span data-i18n="review.line">行号</span>
-          <input type="number" id="comment-line" min="1" class="input-sm" required>
-        </label>
+        <div class="comment-location"><span id="comment-ref"></span> · <span data-i18n="review.line">行号</span> <span id="comment-line"></span></div>
         <pre id="comment-quote"></pre>
         <label class="field-label" for="comment-text" data-i18n="review.comments">批注</label>
         <textarea id="comment-text" class="textarea" rows="4" maxlength="16000" required autofocus></textarea>

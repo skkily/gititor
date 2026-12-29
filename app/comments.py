@@ -43,10 +43,19 @@ class CommentStore:
             db.execute("""CREATE TABLE IF NOT EXISTS comments (
                 id TEXT PRIMARY KEY, path TEXT NOT NULL, ref TEXT NOT NULL,
                 line INTEGER NOT NULL, sha256 TEXT NOT NULL, quote TEXT NOT NULL,
+                selectedText TEXT NOT NULL DEFAULT '',
                 previousLine TEXT, nextLine TEXT, text TEXT NOT NULL, reply TEXT NOT NULL DEFAULT '',
                 status TEXT NOT NULL DEFAULT 'open', version INTEGER NOT NULL DEFAULT 1,
                 createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL
             )""")
+            # Preserve the original Markdown line for relocation. The visible
+            # selection may span paragraphs or omit Markdown formatting.
+            if db.execute("PRAGMA user_version").fetchone()[0] == 0:
+                db.execute("BEGIN IMMEDIATE")
+                if not any(col["name"] == "selectedText" for col in db.execute("PRAGMA table_info(comments)")):
+                    db.execute("ALTER TABLE comments ADD COLUMN selectedText TEXT NOT NULL DEFAULT ''")
+                db.execute("PRAGMA user_version = 1")
+                db.commit()
             db.execute("CREATE INDEX IF NOT EXISTS comments_by_path ON comments(path)")
             yield db
 
@@ -79,6 +88,9 @@ class CommentStore:
     def create(self, body: dict) -> dict:
         path = self._path(body.get("path"))
         text = _text(body.get("text"))
+        selection = body.get("selectedText", "")
+        if not isinstance(selection, str) or len(selection) > 16000:
+            raise BadRequestError("选中文字必须为字符串，且不能超过 16000 字符")
         ref = body.get("ref", "WORKING")
         data = self.git.read_file_at_ref(path, ref, self.watcher.get_prev_disk(path))
         if "sha256" in body and body["sha256"] != data["sha256"]:
@@ -92,11 +104,11 @@ class CommentStore:
         cid, now = uuid.uuid4().hex, _now()
         with self._connect() as db:
             db.execute("""INSERT INTO comments
-                (id,path,ref,line,sha256,quote,previousLine,nextLine,text,createdAt,updatedAt)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?)""", (
+                (id,path,ref,line,sha256,quote,previousLine,nextLine,selectedText,text,createdAt,updatedAt)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""", (
                 cid, path, data["ref"], line, data["sha256"], lines[line - 1],
                 lines[line - 2] if line > 1 else None, lines[line] if line < len(lines) else None,
-                text, now, now,
+                selection, text, now, now,
             ))
             return dict(db.execute("SELECT * FROM comments WHERE id=?", (cid,)).fetchone())
 

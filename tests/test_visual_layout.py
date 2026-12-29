@@ -84,20 +84,133 @@ class TestVisualLayout(unittest.TestCase):
         self.page.wait_for_selector(".diff-modified blockquote")
         self.page.wait_for_selector(".diff-unchanged svg.pele")
 
+    def select_text(self, locator, start=0, end=None):
+        return locator.evaluate("""(el, [start, end]) => {
+            const range = document.createRange();
+            range.selectNodeContents(el);
+            if (start || end !== null) {
+                range.setStart(el.firstChild, start);
+                range.setEnd(el.firstChild, end ?? el.firstChild.length);
+            }
+            const selection = getSelection();
+            selection.removeAllRanges();
+            selection.addRange(range);
+            return selection.toString().trim();
+        }""", [start, end])
+
+    def test_static_comment_button_and_selection_validation(self):
+        page = self.page
+        page.set_default_timeout(5000)
+        button = page.locator("#new-comment")
+        self.assertEqual(page.locator("#visual-layout-toggle #new-comment").count(), 0)
+        metrics = page.evaluate("""() => {
+            const btn = document.getElementById('new-comment').getBoundingClientRect();
+            const toggle = document.getElementById('visual-layout-toggle').getBoundingClientRect();
+            const prev = document.getElementById('btn-diff-prev').getBoundingClientRect();
+            return {
+                btnLeft: btn.left,
+                toggleRight: toggle.right,
+                gap: btn.left - toggle.right,
+                btnH: Math.round(btn.height),
+                toggleH: Math.round(toggle.height),
+                prevH: Math.round(prev.height),
+            };
+        }""")
+        self.assertGreaterEqual(metrics["gap"], 8)
+        self.assertEqual(metrics["btnH"], 28)
+        self.assertEqual(metrics["toggleH"], 28)
+        self.assertEqual(metrics["prevH"], 28)
+
+        def appearance():
+            return button.evaluate("""el => {
+                const style = getComputedStyle(el);
+                return [el.disabled, el.textContent, style.color, style.backgroundColor, el.getBoundingClientRect().toJSON()];
+            }""")
+
+        paragraph = page.locator(".diff-unchanged p").first
+        paragraph.hover()
+        self.assertEqual(page.locator("#line-comment").count(), 0)
+        before = appearance()
+        button.click()
+        page.wait_for_selector(".toast:text('Select some text')")
+        self.assertFalse(page.is_visible("#comment-dialog"))
+        # Drag backwards with a real mouse, then press the fixed toolbar button.
+        x, y, width = paragraph.evaluate("""el => {
+            const r = document.createRange();
+            r.setStart(el.firstChild, 2);
+            r.setEnd(el.firstChild, 9);
+            const b = r.getBoundingClientRect();
+            return [b.left, b.top + b.height / 2, b.width];
+        }""")
+        page.mouse.move(x + width, y)
+        page.mouse.down()
+        page.mouse.move(x, y, steps=8)
+        page.mouse.up()
+        self.assertEqual(page.evaluate("getSelection().toString()"), "regular")
+        self.assertEqual(before, appearance())
+        button.click()
+        self.assertEqual(page.inner_text("#comment-quote"), "regular")
+        page.click("#comment-cancel")
+        self.select_text(page.locator("#current-file-path"))
+        button.click()
+        self.assertFalse(page.is_visible("#comment-dialog"))
+        page.click("#btn-visual-split")
+        page.wait_for_selector(".diff-unchanged [data-side=target] h1")
+        page.evaluate("""() => {
+            const [a,b] = document.querySelectorAll(".diff-unchanged h1");
+            getSelection().setBaseAndExtent(a.firstChild, 0, b.firstChild, 3);
+        }""")
+        button.click()
+        page.wait_for_selector(".toast:text('one version')")
+        self.assertFalse(page.is_visible("#comment-dialog"))
+        page.click("#mode-code-diff")
+        self.assertFalse(button.is_visible())
+
+    def test_multiline_selection_keeps_rendered_text_and_source_anchor(self):
+        page = self.page
+        page.set_default_timeout(7000)
+        doc = "## 新章节\n\n段落第一行\n第二行有**重点**。\n\n下一段正文。\n"
+        self.note.write_text(doc, encoding="utf-8")
+        page.reload(wait_until="domcontentloaded")
+        page.wait_for_selector(".diff-added strong")
+        selected = page.evaluate("""() => {
+            const [a,b] = document.querySelectorAll('.diff-added p');
+            getSelection().setBaseAndExtent(a.querySelector('strong').firstChild, 0, b.firstChild, 3);
+            return getSelection().toString().trim();
+        }""")
+        self.assertIn("重点", selected)
+        self.assertIn("下一段", selected)
+        page.click("#new-comment")
+        self.assertEqual(page.text_content("#comment-quote"), selected)
+        self.assertEqual(page.inner_text("#comment-line"), "4")
+        page.fill("#comment-text", "解释这两处")
+        page.click("#comment-save")
+        page.wait_for_selector("#comment-count")
+        page.reload(wait_until="domcontentloaded")
+        page.click("#toggle-comments")
+        self.assertEqual(page.text_content("#comments-open blockquote"), selected)
+        item = page.request.get(self.url + "/api/comments").json()["comments"][0]
+        self.assertEqual((item["selectedText"], item["quote"]), (selected, "第二行有**重点**。"))
+
     def test_review_flow(self):
         page = self.page
         page.set_default_timeout(6000)
         self.assertFalse(page.is_visible("#comment-count"))
-        page.locator(".diff-added blockquote p").hover()
-        page.click("#line-comment")
-        self.assertEqual(page.input_value("#comment-line"), "35")
-        self.assertEqual(page.text_content("#comment-quote"), "> Added quote.")
+        self.select_text(page.locator(".diff-added blockquote p"), 6, 11)
+        page.click("#new-comment")
+        self.assertEqual(page.inner_text("#comment-line"), "35")
+        self.assertEqual(page.text_content("#comment-quote"), "quote")
         page.fill("#comment-text", "Explain this line")
         page.click("#comment-save")
+        page.wait_for_selector("#comment-count")
+        self.assertFalse(page.is_visible("#review-panel"))
+        page.click("#toggle-comments")
         page.wait_for_selector("#comments-open .review-card")
+        self.assertEqual(page.inner_text("#comments-open blockquote"), "quote")
         self.assertEqual(page.inner_text("#comment-count"), "1 open")
         item = page.request.get(self.url + "/api/comments?status=open").json()["comments"][0]
         self.assertEqual(item["text"], "Explain this line")
+        self.assertEqual((item["selectedText"], item["quote"]), ("quote", "> Added quote."))
         response = page.request.patch(self.url + "/api/comments/" + item["id"],
                                       data={"reply": "Clarified", "status": "done", "version": 1})
         self.assertTrue(response.ok)
@@ -108,6 +221,7 @@ class TestVisualLayout(unittest.TestCase):
         page.locator("#comments-done .review-actions button").last.click()
         page.wait_for_selector("#comments-open .review-card")
         page.locator("#comments-open .review-actions button").first.click()
+        self.assertEqual(page.inner_text("#comment-quote"), "quote")
         page.fill("#comment-text", "Recheck")
         page.click("#comment-save")
         page.wait_for_selector("#comments-open p:text('Recheck')")
@@ -144,13 +258,17 @@ class TestVisualLayout(unittest.TestCase):
         for layout in ("inline", "split"):
             page.click("#btn-visual-" + layout)
             page.wait_for_selector(".diff-modified [data-source-line]")
-            for selector, quote in ((".diff-removed p", "> Deleted quote."),
-                                    (".diff-modified [data-side=target] p", "> Status after."),
-                                    (".diff-unchanged tbody tr", "| name | example |"),
-                                    (".diff-unchanged .language-mermaid", "```mermaid")):
-                page.locator(selector).first.hover()
-                page.click("#line-comment")
+            for selector, line in ((".diff-removed p", 33),
+                                   (".diff-modified [data-side=target] p", 39),
+                                   (".diff-unchanged tbody tr td:last-child", 26),
+                                   (".diff-unchanged pre code", 21),
+                                   (".diff-unchanged .language-mermaid svg text", 28)):
+                quote = self.select_text(page.locator(selector).first)
+                page.click("#new-comment")
                 self.assertEqual(page.text_content("#comment-quote"), quote)
+                self.assertEqual(page.inner_text("#comment-line"), str(line))
+                old = "removed" in selector or (layout == "split" and "unchanged" in selector)
+                self.assertEqual(page.inner_text("#comment-ref"), "HEAD" if old else "WORKING")
                 page.click("#comment-cancel")
             scroll = page.locator("#diff-scroll-area")
             scroll.evaluate("el => el.scrollTop = el.scrollHeight")
@@ -181,10 +299,10 @@ class TestVisualLayout(unittest.TestCase):
         page.locator(".diff-added gititor-diagram").last.locator("svg.pele").wait_for()
         title = page.locator(".diff-added h2").last
         self.assertLess(title.bounding_box()["y"], 900)
-        title.hover()
-        page.click("#line-comment")
-        self.assertEqual(page.text_content("#comment-quote"), "## Section 15")
-        self.assertEqual(int(page.input_value("#comment-line")), text.splitlines().index("## Section 15") + 1)
+        self.select_text(title)
+        page.click("#new-comment")
+        self.assertEqual(page.text_content("#comment-quote"), "Section 15")
+        self.assertEqual(int(page.inner_text("#comment-line")), text.splitlines().index("## Section 15") + 1)
         page.click("#comment-cancel")
 
         # Visit every diagram, then return to an evicted one. Keep the same
