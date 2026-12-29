@@ -26,6 +26,7 @@ const state = {
   vditorInitPromise: null,
   vditorSyncedKey: "",
   collapsedDirs: new Set(),
+  searchCollapsedDirs: new Set(),
   diffCtrl: null,
   diffRequest: 0,
   evtSource: null,
@@ -282,17 +283,8 @@ async function switchLanguage() {
     el["current-file-path"].textContent = t("file.noneSelected");
   }
   renderTree();
-  populateRefSelectors(
-    state.commits,
-    state.hasPrevDisk,
-    state.commits.some((c) => c.ref === "WORKING"),
-    false
-  );
-  renderCommitList(
-    state.commits,
-    state.hasPrevDisk,
-    state.commits.some((c) => c.ref === "WORKING")
-  );
+  populateRefSelectors();
+  renderCommitList();
   if (state.viewMode !== "edit" && state.diffCtrl && state.diffCtrl.lastDiffData) {
     await state.diffCtrl.renderDiff(state.diffCtrl.lastDiffData, {
       mode: state.viewMode === "code-diff" ? "code" : "visual",
@@ -375,6 +367,7 @@ function flattenFiles(items, out = []) {
 
 function renderTree() {
   const filter = el["file-search"].value.trim().toLowerCase();
+  const collapsed = filter ? state.searchCollapsedDirs : state.collapsedDirs;
   el["file-tree"].innerHTML = "";
 
   const matchesFilter = (item) => {
@@ -387,13 +380,14 @@ function renderTree() {
     for (const node of nodes) {
       if (!matchesFilter(node)) continue;
       if (node.type === "dir") {
-        const isCollapsed = !filter && state.collapsedDirs.has(node.path);
+        const isCollapsed = collapsed.has(node.path);
         const row = document.createElement("div");
         row.className = "tree-dir-row";
+        row.title = node.path;
         row.innerHTML = `<span class="tree-label"><span class="tree-caret">${isCollapsed ? "▸" : "▾"}</span><span>📁 ${escapeHtml(node.name)}</span></span>`;
         row.addEventListener("click", () => {
-          if (state.collapsedDirs.has(node.path)) state.collapsedDirs.delete(node.path);
-          else state.collapsedDirs.add(node.path);
+          if (isCollapsed) collapsed.delete(node.path);
+          else collapsed.add(node.path);
           renderTree();
         });
         container.appendChild(row);
@@ -511,6 +505,9 @@ async function openFile(relPath, options = {}) {
 
   const data = await apiFetch(`/api/file?path=${encodeURIComponent(relPath)}&ref=WORKING`);
   state.currentPath = data.path;
+  for (const dir of state.collapsedDirs) {
+    if (data.path.startsWith(dir + "/")) state.collapsedDirs.delete(dir);
+  }
   persistCurrentFile(data.path);
   state.loadedContent = data.content || "";
   state.currentSha256 = data.sha256 || "";
@@ -621,65 +618,37 @@ function formatShortDate(iso) {
   return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-function populateRefSelectors(commits, hasPrevDisk, hasWorkingChanges, resetDefault = false) {
-  const prevBase = state.baseRef;
-  const prevTarget = state.targetRef;
+// The default comparison follows HEAD. The picker lists the file's actual
+// commits once, even when unrelated commits have advanced the repository.
+function pickerRef(ref) {
+  if (ref !== "HEAD") return ref;
+  return state.commits.find(c => !c.isVirtual)?.ref ?? "EMPTY";
+}
 
+function populateRefSelectors(resetDefault = false) {
   const opts = [];
-  if (hasPrevDisk) {
-    opts.push({ value: "PREV_DISK", label: t("git.optPrevDisk") });
-  }
+  if (state.hasPrevDisk) opts.push({ value: "PREV_DISK", label: t("git.optPrevDisk") });
   opts.push({ value: "WORKING", label: t("git.optWorking") });
-
-  const realCommits = commits.filter((c) => !c.isVirtual);
-  if (realCommits.length >= 1) {
-    opts.push({ value: "HEAD", label: `HEAD (${realCommits[0].shortRef})` });
-  }
-  if (realCommits.length >= 2) {
-    opts.push({ value: "HEAD~1", label: `HEAD~1 (${realCommits[1].shortRef})` });
-  }
-  for (const c of realCommits) {
-    opts.push({ value: c.ref, label: `${c.shortRef} · ${c.message.slice(0, 26)}` });
+  for (const c of state.commits) {
+    if (!c.isVirtual) opts.push({ value: c.ref, label: `${c.shortRef} · ${c.message.slice(0, 26)}` });
   }
   opts.push({ value: "EMPTY", label: t("git.optEmpty") });
 
-  const build = (selectEl, selected) => {
-    selectEl.innerHTML = "";
-    for (const o of opts) {
-      const opt = document.createElement("option");
-      opt.value = o.value;
-      opt.textContent = o.label;
-      selectEl.appendChild(opt);
-    }
-    if (opts.some((o) => o.value === selected)) {
-      selectEl.value = selected;
-    }
-  };
-
-  let defaultBase = prevBase;
-  let defaultTarget = prevTarget;
-
-  if (resetDefault) {
-    defaultBase = realCommits.length >= 1 ? "HEAD" : "EMPTY";
-    defaultTarget = "WORKING";
-  } else {
-    if (!opts.some((o) => o.value === defaultBase)) {
-      defaultBase = realCommits.length >= 1 ? "HEAD" : "EMPTY";
-    }
-    if (!opts.some((o) => o.value === defaultTarget)) {
-      defaultTarget = "WORKING";
-    }
+  const available = ref => opts.some(o => o.value === pickerRef(ref));
+  if (resetDefault || !available(state.baseRef)) {
+    state.baseRef = pickerRef("HEAD") === "EMPTY" ? "EMPTY" : "HEAD";
   }
-
-  state.baseRef = defaultBase;
-  state.targetRef = defaultTarget;
-  build(el["select-base-ref"], defaultBase);
-  build(el["select-target-ref"], defaultTarget);
+  if (resetDefault || !available(state.targetRef)) state.targetRef = "WORKING";
+  for (const [select, ref] of [[el["select-base-ref"], state.baseRef], [el["select-target-ref"], state.targetRef]]) {
+    select.replaceChildren(...opts.map(o => new Option(o.label, o.value)));
+    select.value = pickerRef(ref);
+  }
 }
 
-function renderCommitList(commits, hasPrevDisk, hasWorkingChanges) {
-  const realCommits = commits.filter((c) => !c.isVirtual);
-  el["preset-prev-disk"].disabled = !hasPrevDisk;
+function renderCommitList() {
+  const commits = state.commits;
+  const realCommits = commits.filter(c => !c.isVirtual);
+  el["preset-prev-disk"].disabled = !state.hasPrevDisk;
   el["preset-working"].disabled = realCommits.length < 1;
   el["preset-latest-commit"].disabled = realCommits.length < 2;
 
@@ -728,11 +697,11 @@ async function refreshFileLog(resetDefault = false) {
     return;
   }
   const data = await apiFetch(`/api/git/log?path=${encodeURIComponent(state.currentPath)}&limit=50`);
+  if (data.path !== state.currentPath) return;
   state.commits = data.commits || [];
   state.hasPrevDisk = Boolean(data.hasPrevDisk);
-  const hasWorkingChanges = Boolean(data.hasWorkingChanges);
-  populateRefSelectors(state.commits, state.hasPrevDisk, hasWorkingChanges, resetDefault);
-  renderCommitList(state.commits, state.hasPrevDisk, hasWorkingChanges);
+  populateRefSelectors(resetDefault);
+  renderCommitList();
 }
 
 async function setViewMode(mode) {
@@ -781,8 +750,8 @@ async function runDiff(baseRef, targetRef) {
   if (!state.currentPath) return;
   state.baseRef = baseRef;
   state.targetRef = targetRef;
-  el["select-base-ref"].value = baseRef;
-  el["select-target-ref"].value = targetRef;
+  el["select-base-ref"].value = pickerRef(baseRef);
+  el["select-target-ref"].value = pickerRef(targetRef);
 
   const request = ++state.diffRequest;
   const data = await apiFetch(
@@ -796,11 +765,7 @@ async function runDiff(baseRef, targetRef) {
     codeFormat: state.codeFormat,
     theme: state.theme,
   });
-  renderCommitList(
-    state.commits,
-    state.hasPrevDisk,
-    state.commits.some((c) => c.ref === "WORKING")
-  );
+  renderCommitList();
 }
 
 async function openDiffPreset(baseRef, targetRef, targetMode = "visual-diff") {
@@ -856,10 +821,10 @@ function connectSSE() {
       const headChanged = Boolean(payload.headShortSha && payload.headShortSha !== prevHead);
       const dirtyChanged = payload.dirtyCount !== prevDirty;
       if (state.currentPath) {
-        await refreshFileLog(headChanged && (state.targetRef === "WORKING" || state.baseRef === "WORKING"));
+        await refreshFileLog(headChanged && state.baseRef === "EMPTY" && state.targetRef === "WORKING");
         const refsInvolveLive =
-          ["HEAD", "HEAD~1", "WORKING", "EMPTY", "PREV_DISK"].includes(state.baseRef) ||
-          ["HEAD", "HEAD~1", "WORKING"].includes(state.targetRef);
+          ["HEAD", "WORKING", "EMPTY", "PREV_DISK"].includes(state.baseRef) ||
+          ["HEAD", "WORKING", "PREV_DISK"].includes(state.targetRef);
         if (state.viewMode !== "edit" && (headChanged || dirtyChanged) && refsInvolveLive) {
           await runDiff(state.baseRef, state.targetRef);
         }
@@ -881,14 +846,14 @@ function connectSSE() {
       return;
     }
 
-    const diffSummary = t("banner.diffSummary", {
-      added: payload.addedLines || 0,
-      removed: payload.removedLines || 0,
-    });
     await refreshFileLog();
+    if (payload.path !== state.currentPath) return;
 
-    if (!state.isDirty) {
-      const latest = await apiFetch(`/api/file?path=${encodeURIComponent(state.currentPath)}&ref=WORKING`);
+    const latest = state.isDirty ? null :
+      await apiFetch(`/api/file?path=${encodeURIComponent(payload.path)}&ref=WORKING`);
+    // The user may have switched documents or started editing during the fetch.
+    if (payload.path !== state.currentPath) return;
+    if (latest && !state.isDirty) {
       state.loadedContent = latest.content;
       state.currentSha256 = latest.sha256;
       state.hasPrevDisk = Boolean(payload.hasPrevDisk || latest.hasPrevDisk);
@@ -899,25 +864,12 @@ function connectSSE() {
         state.vditorSyncedKey = "";
       }
       setDirty(false);
-
-      const actions = [];
-      if (state.hasPrevDisk) {
-        actions.push({
-          label: t("banner.compareLatest"),
-          primary: true,
-          onClick: () => openDiffPreset("PREV_DISK", "WORKING", "visual-diff"),
-        });
-      }
-      if (state.repoInfo && state.repoInfo.hasHead) {
-        actions.push({
-          label: t("banner.compareHead"),
-          primary: !state.hasPrevDisk,
-          onClick: () => openDiffPreset("HEAD", "WORKING", "visual-diff"),
-        });
-      }
-      actions.push({ label: t("action.close"), onClick: hideBanner });
-      showBanner(t("banner.externalReloaded", { summary: diffSummary }), actions, false);
-    } else {
+      hideBanner();
+    } else if (state.isDirty) {
+      const diffSummary = t("banner.diffSummary", {
+        added: payload.addedLines || 0,
+        removed: payload.removedLines || 0,
+      });
       setSaveStatus(t("status.externalUpdated"), "status-conflict");
       showBanner(
         t("banner.externalDirty", { summary: diffSummary }),
@@ -975,7 +927,10 @@ function bindEvents() {
   });
   el["tab-files"].addEventListener("click", () => switchSidebarTab("files"));
   el["tab-git"].addEventListener("click", () => switchSidebarTab("git"));
-  el["file-search"].addEventListener("input", renderTree);
+  el["file-search"].addEventListener("input", () => {
+    state.searchCollapsedDirs.clear();
+    renderTree();
+  });
 
   el["btn-lang"].addEventListener("click", () => {
     switchLanguage();
@@ -1074,9 +1029,10 @@ function bindEvents() {
   el["preset-working"].addEventListener("click", () =>
     openDiffPreset("HEAD", "WORKING", state.viewMode === "code-diff" ? "code-diff" : "visual-diff")
   );
-  el["preset-latest-commit"].addEventListener("click", () =>
-    openDiffPreset("HEAD~1", "HEAD", state.viewMode === "code-diff" ? "code-diff" : "visual-diff")
-  );
+  el["preset-latest-commit"].addEventListener("click", () => {
+    const [latest, previous] = state.commits.filter(c => !c.isVirtual);
+    if (previous) openDiffPreset(previous.ref, latest.ref, state.viewMode === "code-diff" ? "code-diff" : "visual-diff");
+  });
 
   el["btn-run-compare"].addEventListener("click", () => {
     const base = el["select-base-ref"].value;
@@ -1085,7 +1041,7 @@ function bindEvents() {
     openDiffPreset(base, target, state.viewMode === "code-diff" ? "code-diff" : "visual-diff");
   });
 
-  el["btn-refresh-log"].addEventListener("click", refreshFileLog);
+  el["btn-refresh-log"].addEventListener("click", () => refreshFileLog());
 
   el["btn-init-git"].addEventListener("click", async () => {
     try {
@@ -1168,14 +1124,18 @@ function bindEvents() {
       el["new-file-error"].classList.remove("hidden");
       return;
     }
+    if (state.isDirty && !window.confirm(t("confirm.switchDirty", { path: state.currentPath }))) return;
     try {
       const res = await apiFetch("/api/file/new", {
         method: "POST",
         body: JSON.stringify({ path: relPath }),
       });
       closeModal("modal-new-file");
+      el["file-search"].value = "";
+      state.searchCollapsedDirs.clear();
       await refreshTree();
       await openFile(res.path, { skipConfirm: true });
+      el["file-tree"].querySelector(".tree-file-row.active")?.scrollIntoView({ block: "nearest" });
       await setViewMode("edit");
       toast(t("toast.created", { path: res.path }));
     } catch (err) {

@@ -13,7 +13,7 @@ Review your AI assistant’s Markdown edits as rendered pages. Leave a comment o
 ## Key Features
 
 - **Visual Diff First (`HEAD → WORKING`)**
-  - Opens directly into a rendered diff comparing `HEAD` with your working tree (`EMPTY → WORKING` if the file has no commits yet). Switch anytime in the **Git History** sidebar to `HEAD~1 → HEAD`, any commit, or `PREV_DISK → WORKING` (latest external write only).
+  - Opens directly into a rendered diff comparing `HEAD` with your working tree (`EMPTY → WORKING` if the file has no commits yet). Use **Git History** to compare the last two revisions of this file, select commits by ID, or inspect the latest external write with `PREV_DISK → WORKING`.
   - Defaults to a clean **Inline** reading flow with a one-click toggle to **Split** (side-by-side) view.
 - **Semantic Block-Level Diff (Mermaid & Tables)**
   - Splits Markdown into top-level blocks (headings, paragraphs/lists, GFM tables, code blocks, and Mermaid diagrams) so diagram diffs never break SVG rendering.
@@ -31,7 +31,7 @@ Review your AI assistant’s Markdown edits as rendered pages. Leave a comment o
   - Lazy-initialized when switching to **Edit** mode for faster startup. Supports IR / WYSIWYG / Split editing, document outline, KaTeX math, syntax highlighting, `Ctrl+S` saving, SHA-256 optimistic-lock conflict detection, and one-click Git commits.
 - **Live File Watching & SSE**
   - Polling watcher tracks `.md` files and `.git` state (works reliably on Linux and WSL2).
-  - Automatically reloads clean files with a non-blocking update banner, and never silently overwrites unsaved edits.
+  - Reloads clean files quietly. If you have unsaved edits, a conflict warning lets you decide how to proceed.
 - **Auto-Detected Bilingual UI (`EN` / `中文`)**
   - Automatically detects browser language on first visit and lets you toggle between English and Simplified Chinese anytime from the top bar (updating Vditor's toolbar locale as well).
 - **Zero Runtime Dependencies & Offline-Ready**
@@ -100,16 +100,20 @@ Open the URL printed in the terminal (default: `http://127.0.0.1:8765`).
 1. **Create a repo and outline**: Run `git init` in your notes directory, have your AI create an initial outline `.md`, and commit it.
 2. **Launch Gititor**: Run `python3 server.py --dir /path/to/notes`.
 3. **Iterate with AI externally**: Ask your AI tool to expand sections, add comparison tables, and draw Mermaid diagrams directly into the `.md` files.
-4. **Review live diffs in the browser**: Inspect `HEAD → WORKING` changes block-by-block with the 38px overview bar, or click **Compare latest** in the update banner for `PREV_DISK → WORKING`.
+4. **Review live diffs in the browser**: Inspect `HEAD → WORKING` changes block-by-block with the 38px overview bar, or choose **Latest External Update** in **Git History** for `PREV_DISK → WORKING`.
 5. **Refine and commit**: Switch to **Edit** to tweak wording and press `Ctrl+S`, then click **Commit** to save a milestone before diving deeper.
 
 ---
+
+## File tree
+
+The tree shows nested folders containing Markdown files. Filter by relative path or collapse individual folders. Entering `project/chapter/note.md` in **New** creates missing parent folders. Empty and hidden folders stay out of the tree. Use your system file manager to move, rename or delete folders.
 
 ## Line comments, outline and local API
 
 In **Visual Diff**, hover over a paragraph, quote, table row or code line and click **+**. Check the revision, source line and excerpt before saving. You can also open **Comments** and choose **Add line comment** to enter a line number. Lines are numbered from 1 in the Markdown source. Diagrams default to the opening fence, which you can adjust before saving.
 
-- Toggle **Comments** or **Outline** to open or close the panel. Open comments, completed comments and Git history collapse independently. Click a line number or heading to jump there, expanding hidden context if needed.
+- Select **Comments** or **Outline** to open the panel. Click the active tab again, choose **Close panel** or press Esc to dismiss it. The count shows open comments for this file. Open comments, completed comments and Git history collapse independently. Click a line number or heading to jump there, expanding hidden context if needed.
 - Comments and source excerpts live in a local SQLite database keyed by the absolute workspace path. The default directory is `${XDG_STATE_HOME:-~/.local/state}/gititor`. Set `GITITOR_STATE_DIR` to change it. Adding a comment leaves Markdown files and Git history untouched.
 - In diagram-heavy files, only a few diagrams render immediately. Others load as you scroll. The page keeps up to eight diagrams beyond the preload area and reclaims older ones, reserving their height so you can scroll back. Long sections render in batches within the same continuous reading view.
 

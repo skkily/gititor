@@ -249,6 +249,9 @@ class GitService:
                 if name.startswith(".") or name in SKIP_DIRS:
                     continue
                 if entry.is_dir():
+                    # Match the watcher's os.walk, which doesn't follow directory links.
+                    if entry.is_symlink():
+                        continue
                     children = build_dir(entry)
                     if children:
                         rel_path = entry.relative_to(self.root_dir).as_posix()

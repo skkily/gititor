@@ -137,6 +137,21 @@ class TestWorkbenchAPI(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertEqual([x["path"] for x in tree["items"]], [self.zh_name])
 
+    def test_tree_skips_directory_links_and_empty_folders(self):
+        (self.repo / "empty").mkdir()
+        nested = self.repo / "notes" / "sub"
+        nested.mkdir(parents=True)
+        (nested / "new.md").write_text("# New", encoding="utf-8")
+        try:
+            (nested / "back").symlink_to(self.repo, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("Directory links unavailable")
+        code, tree, _ = self._req("/api/tree")
+        self.assertEqual(code, 200)
+        self.assertEqual([item["path"] for item in tree["items"]], ["notes", self.zh_name])
+        children = tree["items"][0]["children"][0]["children"]
+        self.assertEqual([item["path"] for item in children], ["notes/sub/new.md"])
+
     def test_file_read_write_conflict_and_force(self) -> None:
         qpath = urllib.parse.quote(self.zh_name)
         code, fdata, _ = self._req(f"/api/file?path={qpath}&ref=WORKING")

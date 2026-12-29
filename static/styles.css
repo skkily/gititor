@@ -1690,7 +1690,11 @@ gititor-diagram[data-pending] {
 }
 
 #comment-count {
-  font: 11px var(--font-mono);
+  margin-left: 3px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font: 11px var(--font-sans);
+  background: var(--accent-soft);
   color: var(--accent);
 }
 

@@ -69,7 +69,7 @@
       </div>
     </header>
 
-    <!-- External update / conflict banner -->
+    <!-- Unsaved edit conflict banner -->
     <div id="update-banner" class="banner hidden" role="status">
       <div id="update-banner-text" class="banner-text"></div>
       <div id="update-banner-actions" class="banner-actions"></div>
@@ -103,7 +103,7 @@
           <div class="git-presets">
             <button id="preset-prev-disk" class="preset-btn" data-i18n="git.presetPrevDisk" disabled>仅看本次外部更新 (PREV_DISK → WORKING)</button>
             <button id="preset-working" class="preset-btn" data-i18n="git.presetWorking" disabled>当前工作区对比 (HEAD → WORKING)</button>
-            <button id="preset-latest-commit" class="preset-btn" data-i18n="git.presetLatestCommit" disabled>最近一次提交 (HEAD~1 → HEAD)</button>
+            <button id="preset-latest-commit" class="preset-btn" data-i18n="git.presetLatestCommit" disabled>对比本文件最近两次提交</button>
           </div>
 
           <div class="compare-picker">
@@ -157,7 +157,7 @@
               </label>
               <div id="review-tools" class="segmented segmented-sm">
                 <button id="toggle-outline" disabled class="seg-btn" aria-expanded="false" aria-controls="review-panel" data-i18n="review.outline">大纲</button>
-                <button id="toggle-comments" disabled class="seg-btn" aria-expanded="false" aria-controls="review-panel"><span data-i18n="review.comments">批注</span> <span id="comment-count">0</span></button>
+                <button id="toggle-comments" disabled class="seg-btn" aria-expanded="false" aria-controls="review-panel"><span data-i18n="review.comments">批注</span> <span id="comment-count" class="hidden"></span></button>
               </div>
               <div id="code-format-toggle" class="segmented segmented-sm hidden">
                 <button id="btn-code-sbs" class="seg-btn active" data-format="side-by-side" data-i18n="diff.codeSideBySide">并排</button>
@@ -190,7 +190,7 @@
             <aside id="review-panel" class="review-panel hidden">
               <div class="review-heading">
                 <strong id="review-title"></strong>
-                <button type="button" id="review-close" class="icon-btn" data-i18n-aria="action.close">&times;</button>
+                <button type="button" id="review-close" class="btn btn-secondary btn-sm" data-i18n="review.close" data-i18n-title="review.closeHint">收起侧栏</button>
               </div>
               <nav id="review-outline"></nav>
               <div id="review-comments">

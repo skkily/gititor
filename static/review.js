@@ -152,6 +152,12 @@ export class Review {
       byId("toggle-" + name).onclick = () => this.show(this.tab === name ? null : name);
     }
     byId("review-close").onclick = () => this.show(null);
+    document.addEventListener("keydown", event => {
+      if (event.key !== "Escape" || !this.tab || document.querySelector("dialog[open], .modal-backdrop:not(.hidden)")) return;
+      const trigger = byId("toggle-" + this.tab);
+      this.show(null);
+      trigger.focus();
+    });
     byId("comment-close").onclick = byId("comment-cancel").onclick = () => this.dialog.close();
     byId("comment-form").onsubmit = event => this.submit(event);
     byId("new-comment").onclick = () => {
@@ -386,7 +392,9 @@ export class Review {
     const open = byId("comments-open"), done = byId("comments-done");
     open.replaceChildren();
     done.replaceChildren();
-    byId("comment-count").textContent = this.items.filter(c => c.status === "open").length;
+    const count = this.items.filter(c => c.status === "open").length;
+    byId("comment-count").textContent = count ? t("review.pending", { n: count }) : "";
+    hidden(byId("comment-count"), !count);
     for (const node of this.root.querySelectorAll(".has-comment")) node.classList.remove("has-comment");
     for (const item of this.items) {
       const active = item.status === "open";
