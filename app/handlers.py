@@ -11,6 +11,7 @@ from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Any
 
+from app.comments import CommentConflict, CommentStore
 from app.git_service import BadRequestError, ConflictError, GitError, GitService
 from app.md_diff import compute_block_diff
 from app.watcher import RepoWatcher
@@ -45,6 +46,7 @@ class AppContext:
     def __init__(self, git_service: GitService, watcher: RepoWatcher, static_dir: Path):
         self.git_service = git_service
         self.watcher = watcher
+        self.comments = CommentStore(git_service, watcher)
         self.static_dir = static_dir.resolve()
 
 
@@ -53,6 +55,13 @@ def make_handler_class(ctx: AppContext) -> type[BaseHTTPRequestHandler]:
 
     class WorkbenchHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
+
+        def handle(self) -> None:
+            # Browsers can close keep-alive sockets during navigation or reload.
+            try:
+                super().handle()
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                self.close_connection = True
 
         def log_message(self, format: str, *args: Any) -> None:
             # Keep terminal output concise unless an error occurs.
@@ -174,6 +183,18 @@ def make_handler_class(ctx: AppContext) -> type[BaseHTTPRequestHandler]:
                     self._handle_sse()
                     return
 
+                if path == "/api/comments":
+                    self._send_json({"comments": ctx.comments.list(qparam("path"), qparam("status"))})
+                    return
+
+                if path.startswith("/api/comments/"):
+                    comment = ctx.comments.get(path.removeprefix("/api/comments/"))
+                    if comment is None:
+                        self._send_error_json("批注不存在", HTTPStatus.NOT_FOUND)
+                    else:
+                        self._send_json(comment)
+                    return
+
                 if path == "/api/info":
                     self._send_json(ctx.git_service.get_repo_info())
                     return
@@ -238,6 +259,8 @@ def make_handler_class(ctx: AppContext) -> type[BaseHTTPRequestHandler]:
                             "path": base_data["path"],
                             "baseRef": base_data["ref"],
                             "targetRef": target_data["ref"],
+                            "baseSha256": base_data["sha256"],
+                            "targetSha256": target_data["sha256"],
                             "baseExists": base_data["exists"],
                             "targetExists": target_data["exists"],
                             "unifiedDiff": unified,
@@ -256,6 +279,8 @@ def make_handler_class(ctx: AppContext) -> type[BaseHTTPRequestHandler]:
                 self._send_error_json(str(exc), HTTPStatus.BAD_REQUEST)
             except GitError as exc:
                 self._send_error_json(str(exc), HTTPStatus.BAD_REQUEST)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                self.close_connection = True
             except Exception as exc:
                 self._send_error_json(f"服务器内部错误: {exc}", HTTPStatus.INTERNAL_SERVER_ERROR)
 
@@ -297,13 +322,47 @@ def make_handler_class(ctx: AppContext) -> type[BaseHTTPRequestHandler]:
                 self._send_error_json(str(exc), HTTPStatus.BAD_REQUEST)
             except GitError as exc:
                 self._send_error_json(str(exc), HTTPStatus.BAD_REQUEST)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                self.close_connection = True
             except Exception as exc:
                 self._send_error_json(f"服务器内部错误: {exc}", HTTPStatus.INTERNAL_SERVER_ERROR)
+
+        def _write_comment(self, cid: str | None = None) -> None:
+            try:
+                body = self._read_json_body()
+                if self.headers.get_content_type() != "application/json":
+                    self._send_error_json("Expected application/json", HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
+                    return
+                item = ctx.comments.create(body) if cid is None else ctx.comments.update(cid, body)
+                if item is None:
+                    self._send_error_json("批注不存在", HTTPStatus.NOT_FOUND)
+                    return
+                ctx.watcher.notify_comments(item["path"])
+                self._send_json(item, HTTPStatus.CREATED if cid is None else HTTPStatus.OK)
+            except CommentConflict as exc:
+                self._send_error_json(str(exc), HTTPStatus.CONFLICT)
+            except (BadRequestError, GitError) as exc:
+                self._send_error_json(str(exc), HTTPStatus.BAD_REQUEST)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                self.close_connection = True
+            except Exception as exc:
+                self._send_error_json(str(exc), HTTPStatus.INTERNAL_SERVER_ERROR)
+
+        def do_PATCH(self) -> None:
+            path = urllib.parse.urlsplit(self.path).path
+            if path.startswith("/api/comments/"):
+                self._write_comment(path.removeprefix("/api/comments/"))
+            else:
+                self._send_error_json("未知 API 路径", HTTPStatus.NOT_FOUND)
 
         def do_POST(self) -> None:
             parsed = urllib.parse.urlsplit(self.path)
             path = parsed.path
             try:
+                if path == "/api/comments":
+                    self._write_comment()
+                    return
+
                 if path == "/api/file/new":
                     body = self._read_json_body()
                     rel_path = body.get("path", "")
@@ -337,6 +396,8 @@ def make_handler_class(ctx: AppContext) -> type[BaseHTTPRequestHandler]:
                 self._send_error_json(str(exc), HTTPStatus.BAD_REQUEST)
             except GitError as exc:
                 self._send_error_json(str(exc), HTTPStatus.BAD_REQUEST)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                self.close_connection = True
             except Exception as exc:
                 self._send_error_json(f"服务器内部错误: {exc}", HTTPStatus.INTERNAL_SERVER_ERROR)
 

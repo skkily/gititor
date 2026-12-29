@@ -4,9 +4,9 @@
 
 **Git + [Vditor](https://github.com/Vanessa219/vditor)** —— 一个零运行依赖的本地 Markdown 研究与 Git Diff 工作台。
 
-专为「**AI 在外部迭代修改 Markdown + 你在网页端阅读、审查前后版本差异、随时手动微调**」的工作流设计（例如深入剖析 Linux 内核架构、持续演进大纲、对比表格和 Mermaid 图表）。网页端本身不嵌入 AI 对话，保持专注、轻快、与任意外部 AI 工具（CLI / IDE / 编辑器）天然解耦。
+让外部 AI 修改本地 Markdown，在浏览器里直接审阅渲染结果。你可以对某一行提出意见，让 AI 通过[本地 API](#行批注大纲和本地-api) 读取并回复批注，确认修改后再提交到 Git。
 
-![Gititor 界面截图](./docs/screenshot.jpg)
+![单栏审阅天文观测计划，右侧显示待处理的行批注和已完成的曝光时间讨论](./docs/review-zh.png)
 
 ---
 
@@ -36,6 +36,18 @@
   - 首次访问自动根据浏览器语言选择中文或英文，也可随时在顶部右上角一键切换（同步切换 Vditor 编辑器语言）。
 - **零运行依赖、完全离线可用**
   - 后端仅使用 Python 3.12+ 标准库，前端为 Vanilla ES Modules，无构建步骤；Vditor、Pele 与 diff2html 静态资源本地化存放，不依赖外部 CDN。
+
+---
+
+## 界面示例
+
+**左右分栏对比流程图和表格**。旧流程直接丢弃不合格的原片，新流程将它们标记为待复查。下方表格同时展示了筛选阈值的变化。
+
+![左右分栏展示两个版本的 Mermaid 流程图和质量标准表格](./docs/compare-zh.png)
+
+**深色模式下浏览长文档**。在左侧选择 Git 版本，从右侧大纲跳到指定章节，中间的时序图随正文宽度调整。
+
+![深色模式下的 Git 提交历史、数据归档时序图和文档大纲](./docs/outline-zh.png)
 
 ---
 
@@ -93,6 +105,36 @@ python3 server.py --dir /path/to/your/notes --port 8765
 
 ---
 
+## 行批注、大纲和本地 API
+
+在**渲染对比**中，把鼠标移到正文、引用、表格行或代码上，点击左侧 **+**。核对版本、源码行号和原文后保存。也可以打开**批注**，点击**添加行批注**并直接填写行号。行号从 1 开始，按 Markdown 源码计算。图默认定位到图块起始行，可在保存前调整。
+
+- 点击**批注**或**大纲**展开或收起面板。待处理、已完成和左侧 Git 提交历史可以分别折叠。点击批注行号或大纲标题跳转，必要时自动展开未改动内容。
+- 批注及原文片段保存在本机 SQLite 数据库，按工作目录的绝对路径隔离。默认目录为 `${XDG_STATE_HOME:-~/.local/state}/gititor`，可用 `GITITOR_STATE_DIR` 指定其他目录。批注不会改写 Markdown 或触发 Git 提交。
+- 图较多时，页面先绘制少量图，其余随滚动加载。预加载范围外最多缓存 8 张图，更早的图会释放并保留原有高度，滚回时重新绘制。长文档分批渲染，正文保持连续。
+
+外部 AI 工具可以直接调用当前服务端口。Gititor 不会主动把文档或批注发送给 AI。服务没有登录鉴权，请只在可信本机使用，默认监听 `127.0.0.1`。
+
+| 请求 | 用途 |
+| --- | --- |
+| `GET /api/comments?status=open&path=notes.md` | 返回 `{"comments":[...]}`。两个筛选条件均可省略，路径需 URL 编码。 |
+| `GET /api/comments/{id}` | 读取单条批注、原始位置、原文、处理回复和版本。 |
+| `POST /api/comments` | 发送 `{"path":"notes.md","line":3,"text":"请解释这个结论"}`。默认 `ref` 为 `WORKING`，可传入对比版本和文件 `sha256`。 |
+| `PATCH /api/comments/{id}` | 可更新 `text`、`reply`、`status` 中的任意项。状态为 `open` 或 `done`，建议带上最近读取的 `version`。 |
+
+举例，先查询待处理批注，核实并完成修改后，再用返回的 ID 和版本回复。
+
+```bash
+base=http://127.0.0.1:8765
+curl -sS "$base/api/comments?status=open"
+curl -sS -X PATCH "$base/api/comments/<id>" -H 'Content-Type: application/json' \
+  -d '{"version":1,"reply":"已补充依据并检查图示","status":"done"}'
+```
+
+原始 `line` 和 `sha256` 保持不变。修改文档前，先用 `GET /api/file?path=notes.md&ref=WORKING` 核对当前内容。版本变化后需根据 `quote`、`previousLine` 和 `nextLine` 再确认位置。页面会尝试重新定位，无法唯一定位时保留原文并提示。若创建或更新返回 HTTP 409，请重新读取再操作。页面会通过 SSE 自动接收批注变更。
+
+---
+
 ## 命令行参数
 
 | 参数 | 默认值 | 说明 |
@@ -120,6 +162,7 @@ python3 -m unittest discover -s tests -v
 gititor/
 ├── server.py                  # 启动入口（ThreadingHTTPServer）
 ├── app/
+│   ├── comments.py            # 本机 SQLite 批注存储
 │   ├── git_service.py         # 安全路径校验、原子读写、Git 日志/对比/提交
 │   ├── md_diff.py             # Markdown 语义分块、去噪对比与格式保护
 │   ├── watcher.py             # 文件与 Git 状态轮询器 + SSE 广播 + PREV_DISK 快照
@@ -129,11 +172,12 @@ gititor/
 │   ├── styles.css             # 浅色/深色主题、分栏/单栏 Diff 与进度条样式
 │   ├── i18n.js                # 浏览器语言自动识别与中英文词典
 │   ├── app.js                 # 状态管理、延迟初始化 Vditor、Git 面板、SSE 同步
+│   ├── review.js              # 行批注与文档大纲
 │   ├── diagrams.js            # 编辑和对比共用的 Pele 渲染与放大查看
 │   ├── diff_view.js           # 渲染对比（单栏/左右分栏）与源码对比控制器
 │   └── vendor/                # 本地化 Vditor、Pele 与 diff2html（通过脚本拉取，不入库）
 ├── docs/
-│   └── screenshot.jpg         # README 界面截图
+│   └── *.png                  # 中英文界面截图
 ├── scripts/
 │   ├── fetch_vendor.sh        # 拉取官方 npm 静态资源包
 │   ├── create_demo_repo.sh    # 生成 Linux 内核示例 Git 仓库

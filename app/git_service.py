@@ -43,6 +43,8 @@ def sha256_text(text: str) -> str:
 
 def count_line_diff(old_text: str, new_text: str) -> tuple[int, int]:
     """Return (added_lines, removed_lines) between two strings."""
+    if old_text == new_text:
+        return 0, 0
     old_lines = old_text.splitlines()
     new_lines = new_text.splitlines()
     added = 0

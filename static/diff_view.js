@@ -112,8 +112,35 @@ function getPreviewOptions(theme) {
   };
 }
 
+// Yield at section boundaries inside very large runs, without adding diff cards.
+// Keep Markdown with cross-section references, raw HTML or display math intact.
+function renderSections(item, source) {
+  if (item.md.length < 24000 || /^ *(?:\[.+?\]:|<|\$\$)/m.test(item.md)) return [item];
+  const plainProse = !/^(?:[ \t>#|`~*+-]|\d+[.)]\s)/m.test(item.md);
+  const lines = item.md.split("\n");
+  const sections = [];
+  let start = 0, size = 0;
+  for (let i = 0; i <= lines.length; i++) {
+    if (i === lines.length ||
+        (size >= 11000 && !lines[i - 1].trim() && lines[i].trim() &&
+         (plainProse || source.headings.has(item.start + i)))) {
+      const el = start ? item.el.cloneNode(false) : item.el;
+      if (start) sections.at(-1).el.after(el);
+      sections.push({
+        ...item, el, md: lines.slice(start, i).join("\n"), start: item.start + start,
+        allowFrontMatter: !start && item.allowFrontMatter, listStart: start ? null : item.listStart,
+      });
+      size = 0;
+      start = i;
+    }
+    size += lines[i]?.length || 0;
+  }
+  return sections;
+}
+
 export class DiffViewController {
-  constructor() {
+  constructor(review) {
+    this.review = review;
     this.visualContainer = document.getElementById("diff-visual-container");
     this.codeContainer = document.getElementById("diff-code-container");
     this.scrollArea = document.getElementById("diff-scroll-area");
@@ -384,6 +411,21 @@ export class DiffViewController {
     } else {
       this.focusChange(this.activeChangeIdx + delta);
     }
+  }
+
+  // Switching back fetches a fresh comparison. Release the previous DOM,
+  // source indexes and marker callbacks before mounting another view.
+  release() {
+    this.renderSeq++;
+    this.review.release();
+    this.lastDiffData = null;
+    this.changeItems = [];
+    this.markerEls = [];
+    this.overviewMarkers.replaceChildren();
+    this.visualContainer.replaceChildren();
+    this.codeContainer.replaceChildren();
+    this.loadingEl.classList.add("hidden");
+    this._hideTooltip();
   }
 
   async renderDiff(diffData, options = {}) {
@@ -836,7 +878,12 @@ export class DiffViewController {
   }
 
   async _processRenderQueue(renderQueue, previewOpts, seq) {
+    let start = performance.now();
     for (const item of renderQueue) {
+      if (performance.now() - start >= 14) {
+        await new Promise(resolve => setTimeout(resolve, 0));
+        start = performance.now();
+      }
       if (seq !== this.renderSeq) {
         return;
       }
@@ -847,8 +894,10 @@ export class DiffViewController {
       if (seq !== this.renderSeq) {
         return;
       }
-      this.scheduleOverviewRefresh();
+      this.review.index(item);
     }
+    this.review.finish();
+    this.scheduleOverviewRefresh();
   }
 
   async _renderVisualDiff(diffData, onlyChanges, visualLayout, theme, seq) {
@@ -858,6 +907,7 @@ export class DiffViewController {
 
     this.visualContainer.classList.toggle("layout-split", isSplit);
     this.visualContainer.innerHTML = "";
+    this.review.begin(diffData, isSplit);
 
     if (blocks.length === 0) {
       this.loadingEl.classList.add("hidden");
@@ -884,7 +934,20 @@ export class DiffViewController {
       frag.appendChild(this._createSplitHeader(diffData.baseRef, diffData.targetRef));
     }
 
-    const buildNode = (blk) => (isSplit ? this._createSplitRow(blk) : this._createBlockCard(blk));
+    const buildNode = (blk) => {
+      const built = isSplit ? this._createSplitRow(blk) : this._createBlockCard(blk);
+      const columns = built.targets.map((item, idx) => {
+        item.old = blk.status === "removed" || (built.targets.length === 2 && idx === 0);
+        item.start = item.old ? blk.oldStartLine : blk.newStartLine;
+        return renderSections(item, item.old ? this.review.base : this.review.target);
+      });
+      // Alternate columns so both sides become readable at the same time.
+      built.targets = [];
+      for (let i = 0; columns.some(parts => i < parts.length); i++) {
+        for (const parts of columns) if (parts[i]) built.targets.push(parts[i]);
+      }
+      return built;
+    };
 
     for (const blk of blocks) {
       if (onlyChanges && blk.status === "unchanged") {
@@ -926,7 +989,7 @@ export class DiffViewController {
     this._updateNavUI();
     this.scheduleOverviewRefresh();
 
-    // Render blocks sequentially to avoid Lute/Mermaid initialization races.
+    // Render in document order and yield between batches on large diffs.
     this.loadingEl.classList.remove("hidden");
     await this._processRenderQueue(renderQueue, previewOpts, seq);
     if (seq === this.renderSeq) {

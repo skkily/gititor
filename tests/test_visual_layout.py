@@ -6,6 +6,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from server import build_server
 
@@ -65,7 +66,12 @@ class TestVisualLayout(unittest.TestCase):
             )
         note.write_text(COMMON + "Anchor.\n\n> Added quote.\n\nEnd.\n\n> Status after.\n", encoding="utf-8")
 
-        server, _ = build_server(root, port=0)
+        state = tempfile.TemporaryDirectory()
+        self.addCleanup(state.cleanup)
+        self.note = note
+        with patch.dict(os.environ, GITITOR_STATE_DIR=state.name):
+            server, _ = build_server(root, port=0)
+        self.url = f"http://127.0.0.1:{server.server_port}"
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
@@ -78,11 +84,125 @@ class TestVisualLayout(unittest.TestCase):
         self.page.wait_for_selector(".diff-modified blockquote")
         self.page.wait_for_selector(".diff-unchanged svg.pele")
 
+    def test_review_flow(self):
+        page = self.page
+        page.set_default_timeout(6000)
+        page.locator(".diff-added blockquote p").hover()
+        page.click("#line-comment")
+        self.assertEqual(page.input_value("#comment-line"), "35")
+        self.assertEqual(page.text_content("#comment-quote"), "> Added quote.")
+        page.fill("#comment-text", "Explain this line")
+        page.click("#comment-save")
+        page.wait_for_selector("#comments-open .review-card")
+        item = page.request.get(self.url + "/api/comments?status=open").json()["comments"][0]
+        self.assertEqual(item["text"], "Explain this line")
+        response = page.request.patch(self.url + "/api/comments/" + item["id"],
+                                      data={"reply": "Clarified", "status": "done", "version": 1})
+        self.assertTrue(response.ok)
+        page.wait_for_selector("#comments-open .review-card", state="detached")
+        page.locator("#review-comments summary").last.click()
+        self.assertEqual(page.inner_text("#comments-done .review-reply"), "Clarified")
+        page.locator("#comments-done .review-actions button").last.click()
+        page.wait_for_selector("#comments-open .review-card")
+        page.locator("#comments-open .review-actions button").first.click()
+        page.fill("#comment-text", "Recheck")
+        page.click("#comment-save")
+        page.wait_for_selector("#comments-open p:text('Recheck')")
+        page.click("#toggle-comments")
+        self.assertFalse(page.is_visible("#review-panel"))
+        page.click("#toggle-outline")
+        self.assertEqual(page.inner_text(".outline-link"), "Reading width")
+        page.check("#chk-only-changes")
+        page.click(".outline-link")
+        page.wait_for_selector(".diff-unchanged h1")
+        self.assertFalse(page.is_checked("#chk-only-changes"))
+        page.click("#review-close")
+        page.click("#tab-git")
+        page.click("#toggle-history")
+        self.assertFalse(page.is_visible("#commit-list"))
+        page.click("#toggle-history")
+        self.assertTrue(page.is_visible("#commit-list"))
+        self.note.write_text("Intro.\n\n" + self.note.read_text(encoding="utf-8"), encoding="utf-8")
+        page.reload(wait_until="domcontentloaded")
+        page.click("#toggle-comments")
+        page.wait_for_selector("#comments-open .review-card")
+        self.assertIn("L37", page.inner_text("#comments-open .review-card"))
+        page.locator("#comments-open .review-card > button").click()
+        self.assertEqual(page.inner_text(".has-comment"), "Added quote.")
+
+    def test_review_locations_and_scrollbar(self):
+        page = self.page
+        page.set_default_timeout(6000)
+        for layout in ("inline", "split"):
+            page.click("#btn-visual-" + layout)
+            page.wait_for_selector(".diff-modified [data-source-line]")
+            for selector, quote in ((".diff-removed p", "> Deleted quote."),
+                                    (".diff-modified [data-side=target] p", "> Status after."),
+                                    (".diff-unchanged tbody tr", "| name | example |"),
+                                    (".diff-unchanged .language-mermaid", "```mermaid")):
+                page.locator(selector).first.hover()
+                page.click("#line-comment")
+                self.assertEqual(page.text_content("#comment-quote"), quote)
+                page.click("#comment-cancel")
+            scroll = page.locator("#diff-scroll-area")
+            scroll.evaluate("el => el.scrollTop = el.scrollHeight")
+            self.assertTrue(scroll.evaluate("""el => {
+                const bar = el.querySelector("#diff-overview-bar").getBoundingClientRect();
+                const area = el.getBoundingClientRect();
+                return el.scrollTop > 0 && Math.abs(area.top - bar.top) < 1 &&
+                    Math.abs(area.left + el.clientWidth - bar.right) < 1 &&
+                    Math.abs(el.clientHeight - bar.height) < 1;
+            }"""))
+
+    def test_large_review_document(self):
+        page = self.page
+        page.set_default_timeout(9000)
+        section = "\n\n```mermaid\nflowchart TD\n A --> B\n```\n\n" + ("More content. " * 30 + "\n\n") * 6
+        text = self.note.read_text(encoding="utf-8") + "\n"
+        text += "".join(f"## Section {n}" + section for n in range(16))
+        self.note.write_text(text, encoding="utf-8")
+        page.reload(wait_until="domcontentloaded")
+        page.wait_for_selector(".diff-added h2:text-is('Section 15')")
+        page.wait_for_selector("#diff-loading", state="hidden")
+        self.assertEqual(page.locator(".diff-added h2").count(), 16)
+        self.assertEqual(page.locator(".diff-added:has(h2)").count(), 1)
+        self.assertEqual(page.locator(".diff-added gititor-diagram").count(), 16)
+        self.assertLess(page.locator(".diff-added svg.pele").count(), 16)
+        page.click("#toggle-outline")
+        page.locator(".outline-link").last.click()
+        page.locator(".diff-added gititor-diagram").last.locator("svg.pele").wait_for()
+        title = page.locator(".diff-added h2").last
+        self.assertLess(title.bounding_box()["y"], 900)
+        title.hover()
+        page.click("#line-comment")
+        self.assertEqual(page.text_content("#comment-quote"), "## Section 15")
+        self.assertEqual(int(page.input_value("#comment-line")), text.splitlines().index("## Section 15") + 1)
+        page.click("#comment-cancel")
+
+        # Visit every diagram, then return to an evicted one. Keep the same
+        # space in the document while the SVG is absent.
+        diagrams = page.locator(".diff-added gititor-diagram")
+        for diagram in diagrams.all():
+            diagram.evaluate("host => host.scrollIntoView({block: 'center'})")
+            diagram.locator("svg.pele").wait_for()
+        diagrams.first.locator("svg.pele").wait_for(state="detached")
+        placeholder = diagrams.first.bounding_box()["height"]
+        diagrams.first.evaluate("host => host.scrollIntoView({block: 'center'})")
+        diagrams.first.locator("svg.pele").wait_for()
+        self.assertAlmostEqual(diagrams.first.bounding_box()["height"], placeholder, delta=1)
+        page.click("#mode-code-diff")
+        page.wait_for_selector("#diff-code-container .d2h-wrapper")
+        self.assertEqual(page.locator("#diff-visual-container *").count(), 0)
+        page.click("#mode-visual-diff")
+        page.wait_for_selector(".diff-added h2:text-is('Section 15')")
+        self.assertEqual(page.locator("#diff-code-container *").count(), 0)
+
     def test_reading_column(self):
         page = self.page
         page.click("#mode-edit")
         editor = page.locator(".vditor-ir pre.vditor-reset")
         editor.locator("blockquote").first.wait_for()
+        self.assertEqual(page.locator("#diff-visual-container *").count(), 0)
         width = editor.locator(":scope > p").first.bounding_box()["width"]
         self.assertEqual(width, 800)
         self.assertEqual(editor.locator(":scope > blockquote").first.bounding_box()["width"], width)

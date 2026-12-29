@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import tempfile
@@ -12,6 +13,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from unittest.mock import patch
 
 from server import build_server
 
@@ -47,7 +49,10 @@ class TestWorkbenchAPI(unittest.TestCase):
         _git(self.repo, "add", self.zh_name)
         _git(self.repo, "commit", "-m", "docs: 补充图和表")
 
-        self.server, self.watcher = build_server(self.repo, host="127.0.0.1", port=0, poll_interval=5.0)
+        state = tempfile.TemporaryDirectory()
+        self.addCleanup(state.cleanup)
+        with patch.dict(os.environ, GITITOR_STATE_DIR=state.name):
+            self.server, self.watcher = build_server(self.repo, host="127.0.0.1", port=0, poll_interval=5.0)
         port = self.server.server_address[1]
         self.base_url = f"http://127.0.0.1:{port}"
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
@@ -77,6 +82,48 @@ class TestWorkbenchAPI(unittest.TestCase):
             if "application/json" in ctype:
                 return err.code, json.loads(raw.decode("utf-8")), ctype
             return err.code, raw, ctype
+
+    def test_review_api(self):
+        path = urllib.parse.quote(self.zh_name)
+        base = "/api/comments"
+        self.assertEqual(self._req(base)[1], {"comments": []})
+        diff = self._req(f"/api/git/diff?path={path}&base=HEAD&target=WORKING")[1]
+        body = {"path": self.zh_name, "text": "检查这一行", "line": 11, "sha256": diff["targetSha256"]}
+        code, item, _ = self._req(base, "POST", body)
+        self.assertEqual(code, 201)
+        self.assertEqual((item["quote"], item["ref"], item["status"]), ("| MM | 内存 |", "WORKING", "open"))
+        url = base + "/" + item["id"]
+        self.assertEqual(self._req(url)[1], item)
+        self.assertEqual(self._req(f"{base}?path={path}&status=open")[1]["comments"], [item])
+        self.assertEqual(self._req(base + "?path=other.md")[1]["comments"], [])
+        update = {"text": "检查术语", "reply": "已核实", "status": "done", "version": item["version"]}
+        code, done, _ = self._req(url, "PATCH", update)
+        self.assertEqual((code, done["status"], done["reply"], done["version"]), (200, "done", "已核实", 2))
+        self.assertEqual(self._req(url, "PATCH", update)[0], 409)
+        self.assertEqual(self._req(base + "?status=open")[1]["comments"], [])
+        self.assertEqual(self._req(base + "?status=done")[1]["comments"], [done])
+        self.assertEqual(self._req(url, "PATCH", {"status": "open"})[1]["text"], "检查术语")
+        self.assertEqual(self._req("/api/info")[1]["dirtyCount"], 0)
+        self.assertEqual(list(self.repo.glob("*.sqlite3")), [])
+
+    def test_review_validation_and_historical_versions(self):
+        path = urllib.parse.quote(self.zh_name)
+        base = "/api/comments"
+        body = {"path": self.zh_name, "text": "内容", "line": 1}
+        for invalid in ({"path": "../other.md"}, {"path": "note.txt"}, {"line": True},
+                        {"line": 0}, {"line": 2}, {"line": 1000}, {"text": " "}, {"ref": []}):
+            with self.subTest(invalid=invalid):
+                self.assertEqual(self._req(base, "POST", body | invalid)[0], 400)
+        self.assertEqual(self._req(base + "?status=unknown")[0], 400)
+        self.assertEqual(self._req(base + "/unknown")[0], 404)
+        self.assertEqual(self._req(base + "/unknown", "PATCH", {"status": "done"})[0], 404)
+        sha = self._req(f"/api/file?path={path}")[1]["sha256"]
+        (self.repo / self.zh_name).write_text("# 另一个标题", encoding="utf-8")
+        self.assertEqual(self._req(base, "POST", body | {"sha256": sha})[0], 409)
+        code, item, _ = self._req(base, "POST", body | {"ref": "HEAD", "sha256": sha})
+        self.assertEqual((code, item["ref"], item["quote"]), (201, "HEAD", "# 大纲"))
+        for invalid in ({"line": 5}, {"status": "closed"}, {"reply": 42}, {"text": ""}):
+            self.assertEqual(self._req(base + "/" + item["id"], "PATCH", invalid)[0], 400)
 
     def test_info_and_tree(self) -> None:
         code, info, _ = self._req("/api/info")
@@ -259,13 +306,15 @@ class TestWorkbenchAPI(unittest.TestCase):
         app_js = (static_dir / "app.js").read_text(encoding="utf-8")
         diff_js = (static_dir / "diff_view.js").read_text(encoding="utf-8")
         diagrams_js = (static_dir / "diagrams.js").read_text(encoding="utf-8")
-        frontend_js = "\n".join((app_js, diff_js, diagrams_js))
+        review_js = (static_dir / "review.js").read_text(encoding="utf-8")
+        frontend_js = "\n".join((app_js, diff_js, diagrams_js, review_js))
 
         cache_block = re.search(r"const ids = \[(.*?)\];", app_js, re.DOTALL)
         self.assertIsNotNone(cache_block, "cacheElements ids array not found in app.js")
         app_ids = set(re.findall(r'"([^"]+)"', cache_block.group(1)))
         dom_ids = set(re.findall(r'document\.getElementById\("([^"]+)"\)', frontend_js))
 
+        dom_ids.update(re.findall(r'byId\("([^"]+)"\)', review_js))
         missing_ids = sorted((app_ids | dom_ids) - html_ids)
         self.assertEqual(missing_ids, [], f"Missing DOM IDs in index.html: {missing_ids}")
 

@@ -119,7 +119,7 @@
           </div>
 
           <div class="commit-list-header">
-            <span data-i18n="git.commitHistory">提交历史</span>
+            <button type="button" id="toggle-history" class="link-btn" aria-expanded="true" aria-controls="commit-list" data-i18n="git.commitHistory">提交历史</button>
             <button id="btn-refresh-log" class="link-btn" title="刷新历史" data-i18n="git.refresh" data-i18n-title="git.refreshTitle">刷新</button>
           </div>
           <div id="commit-list" class="commit-list"></div>
@@ -155,6 +155,10 @@
                 <input id="chk-only-changes" type="checkbox">
                 <span data-i18n="diff.onlyChanges">仅看改动</span>
               </label>
+              <div id="review-tools" class="segmented segmented-sm">
+                <button id="toggle-outline" disabled class="seg-btn" aria-expanded="false" aria-controls="review-panel" data-i18n="review.outline">大纲</button>
+                <button id="toggle-comments" disabled class="seg-btn" aria-expanded="false" aria-controls="review-panel"><span data-i18n="review.comments">批注</span> <span id="comment-count">0</span></button>
+              </div>
               <div id="code-format-toggle" class="segmented segmented-sm hidden">
                 <button id="btn-code-sbs" class="seg-btn active" data-format="side-by-side" data-i18n="diff.codeSideBySide">并排</button>
                 <button id="btn-code-line" class="seg-btn" data-format="line-by-line" data-i18n="diff.codeLineByLine">逐行</button>
@@ -169,22 +173,62 @@
 
           <div class="diff-body">
             <div id="diff-scroll-area" class="diff-scroll-area">
-              <div id="diff-loading" class="diff-loading hidden" data-i18n="diff.loading">正在渲染差异…</div>
-              <div id="diff-visual-container" class="diff-visual-container"></div>
-              <div id="diff-code-container" class="diff-code-container hidden"></div>
-            </div>
-            <aside id="diff-overview-bar" class="diff-overview-bar" aria-label="变更总览进度条" data-i18n-aria="diff.overviewAria">
-              <div id="overview-track" class="overview-track">
-                <div id="overview-viewport" class="overview-viewport"></div>
-                <div id="overview-markers" class="overview-markers"></div>
+              <div class="diff-stream">
+                <div id="diff-loading" class="diff-loading hidden" data-i18n="diff.loading">正在渲染差异…</div>
+                <div id="diff-visual-container" class="diff-visual-container"></div>
+                <div id="diff-code-container" class="diff-code-container hidden"></div>
               </div>
-              <div id="overview-tooltip" class="overview-tooltip hidden"></div>
+              <aside id="diff-overview-bar" class="diff-overview-bar" aria-label="变更总览进度条" data-i18n-aria="diff.overviewAria">
+                <div id="overview-track" class="overview-track">
+                  <div id="overview-viewport" class="overview-viewport"></div>
+                  <div id="overview-markers" class="overview-markers"></div>
+                </div>
+                <div id="overview-tooltip" class="overview-tooltip hidden"></div>
+              </aside>
+            </div>
+            <button type="button" id="line-comment" class="hidden" data-i18n-title="review.add" data-i18n-aria="review.add">+</button>
+            <aside id="review-panel" class="review-panel hidden">
+              <div class="review-heading">
+                <strong id="review-title"></strong>
+                <button type="button" id="review-close" class="icon-btn" data-i18n-aria="action.close">&times;</button>
+              </div>
+              <nav id="review-outline"></nav>
+              <div id="review-comments">
+                <button id="new-comment" class="btn btn-secondary btn-sm" data-i18n="review.add">添加行批注</button>
+                <p class="review-hint" data-i18n="review.hint"></p>
+                <details open><summary data-i18n="review.open">待处理</summary><div id="comments-open"></div></details>
+                <details><summary data-i18n="review.done">已完成</summary><div id="comments-done"></div></details>
+              </div>
             </aside>
           </div>
         </div>
       </main>
     </div>
   </div>
+
+  <dialog id="comment-dialog" aria-labelledby="comment-title" class="modal-card">
+    <form id="comment-form">
+      <div class="modal-header">
+        <h3 id="comment-title" data-i18n="review.add">添加行批注</h3>
+        <button type="button" class="icon-btn" id="comment-close" data-i18n-aria="action.close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <label class="comment-location"><span id="comment-ref"></span> · <span data-i18n="review.line">行号</span>
+          <input type="number" id="comment-line" min="1" class="input-sm" required>
+        </label>
+        <pre id="comment-quote"></pre>
+        <label class="field-label" for="comment-text" data-i18n="review.comments">批注</label>
+        <textarea id="comment-text" class="textarea" rows="4" maxlength="16000" required autofocus></textarea>
+        <label id="reply-label" class="field-label" for="comment-reply" data-i18n="review.reply">处理回复</label>
+        <textarea id="comment-reply" class="textarea" rows="2" maxlength="16000"></textarea>
+        <div id="comment-error" class="form-error hidden" role="alert"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="comment-cancel" class="btn btn-secondary" data-i18n="action.cancel">取消</button>
+        <button id="comment-save" class="btn btn-primary" data-i18n="action.save">保存</button>
+      </div>
+    </form>
+  </dialog>
 
   <dialog id="diagram-viewer" aria-labelledby="diagram-title">
     <form method="dialog" class="modal-header">

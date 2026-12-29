@@ -37,6 +37,56 @@ function enlarge(source) {
   setFit(diagram.width <= canvas.clientWidth && diagram.height <= canvas.clientHeight);
 }
 
+// Keep the source of off-screen diagrams in the DOM, but defer SVG layout.
+// Share one observer across both sides of a diff. A small eager budget keeps
+// short documents immediate, including diagrams below the fold.
+let mounted = 0;
+const nearby = new Set();
+// Keep a small back-scroll buffer. Offscreen hosts retain the source and
+// measured height, but release the SVG and Pele's ResizeObserver.
+const offscreen = new Set();
+const offscreenLimit = 8;
+let pendingFrame = 0;
+function drawNearby() {
+  pendingFrame = 0;
+  const start = performance.now();
+  for (const host of nearby) {
+    nearby.delete(host);
+    if (host.isConnected) host.draw();
+    if (performance.now() - start > 10) break;
+  }
+  if (nearby.size) pendingFrame = requestAnimationFrame(drawNearby);
+}
+function onVisibility(entries) {
+  for (const { target, isIntersecting, boundingClientRect } of entries) {
+    if (!target.isConnected) continue;
+    if (isIntersecting) {
+      offscreen.delete(target);
+      if (!target.diagram) nearby.add(target);
+    } else {
+      nearby.delete(target);
+      if (target.diagram) {
+        if (boundingClientRect.height) target.lastHeight = boundingClientRect.height;
+        offscreen.add(target);
+      }
+    }
+  }
+  for (const host of offscreen) {
+    if (offscreen.size <= offscreenLimit) break;
+    offscreen.delete(host);
+    host.release();
+    host.placeholder();
+  }
+  if (nearby.size && !pendingFrame) pendingFrame = requestAnimationFrame(drawNearby);
+}
+function makeObserver(root) {
+  return typeof IntersectionObserver === "undefined" ? null :
+    new IntersectionObserver(onVisibility, { root, rootMargin: "900px 0px" });
+}
+const diffArea = document.getElementById("diff-scroll-area");
+const diffObserver = makeObserver(diffArea);
+const editorObserver = makeObserver(null);
+
 // Vditor inserts the returned markup into both editor previews and static diffs.
 // Mount only once the host has a real width, and release Pele's observers when
 // Vditor replaces the preview or a diff is discarded.
@@ -47,6 +97,21 @@ class GititorDiagram extends HTMLElement {
       this.textContent = t("diff.missingPele");
       return;
     }
+    this.observer = diffArea.contains(this) ? diffObserver : editorObserver;
+    if (this.observer && mounted >= 4) this.placeholder();
+    else this.draw();
+    this.observer?.observe(this);
+  }
+
+  placeholder() {
+    this.setAttribute("data-pending", "");
+    if (this.lastHeight) this.style.height = this.lastHeight + "px";
+    this.replaceChildren();
+  }
+
+  draw() {
+    this.removeAttribute("data-pending");
+    this.style.removeProperty("height");
     const plot = document.createElement("span");
     const button = document.createElement("button");
     button.type = "button";
@@ -65,6 +130,8 @@ class GititorDiagram extends HTMLElement {
       onError: () => { button.hidden = true; },
     });
 
+    mounted++;
+
     // Keep the normal click-to-edit gesture in IR and WYSIWYG.
     button.onmousedown = (event) => event.preventDefault();
     button.onclick = (event) => {
@@ -79,7 +146,18 @@ class GititorDiagram extends HTMLElement {
   }
 
   disconnectedCallback() {
-    this.diagram?.destroy();
+    this.observer?.unobserve(this);
+    nearby.delete(this);
+    offscreen.delete(this);
+    this.release();
+  }
+
+  release() {
+    if (this.diagram) {
+      this.diagram.destroy();
+      this.diagram = null;
+      mounted--;
+    }
   }
 }
 

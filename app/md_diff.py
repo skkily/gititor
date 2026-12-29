@@ -488,18 +488,23 @@ def preserve_untouched_formatting(old_text: str, new_text: str) -> str:
 
 def compute_block_diff(old_text: str, new_text: str) -> dict[str, Any]:
     """Compute semantic block-level diff suitable for rich Visual Diff rendering."""
-    old_blocks = split_markdown_blocks(old_text)
     new_blocks = split_markdown_blocks(new_text)
-    old_lines = old_text.splitlines()
     new_lines = new_text.splitlines()
+    if old_text == new_text:
+        # Avoid quadratic matching on long documents with repeated paragraphs.
+        old_blocks, old_lines = new_blocks, new_lines
+        n = len(new_blocks)
+        opcodes = [("equal", 0, n, 0, n)] if n else []
+    else:
+        old_blocks = split_markdown_blocks(old_text)
+        old_lines = old_text.splitlines()
+        old_keys = [semantic_block_key(b) for b in old_blocks]
+        new_keys = [semantic_block_key(b) for b in new_blocks]
+        opcodes = difflib.SequenceMatcher(None, old_keys, new_keys, autojunk=False).get_opcodes()
 
-    old_keys = [semantic_block_key(b) for b in old_blocks]
-    new_keys = [semantic_block_key(b) for b in new_blocks]
-
-    matcher = difflib.SequenceMatcher(None, old_keys, new_keys, autojunk=False)
     diff_blocks: list[dict[str, Any]] = []
 
-    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+    for tag, i1, i2, j1, j2 in opcodes:
         if tag == "equal":
             diff_blocks.append(
                 _block_run(

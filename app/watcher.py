@@ -123,6 +123,9 @@ class RepoWatcher:
                 except queue.Empty:
                     pass
 
+    def notify_comments(self, rel_path: str) -> None:
+        self._broadcast("comments_changed", {"path": rel_path})
+
     def record_self_write(self, rel_path: str, sha256: str, content: str) -> None:
         """Update tracked snapshot after browser-initiated save to prevent self-trigger."""
         full_path = self.git_service.root_dir / rel_path

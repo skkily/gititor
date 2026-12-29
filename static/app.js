@@ -1,4 +1,5 @@
 import "/diagrams.js";
+import { Review } from "/review.js";
 import { DiffViewController } from "/diff_view.js";
 import { applyDomTranslations, detectInitialLang, getLang, setLang, t } from "/i18n.js";
 
@@ -26,6 +27,7 @@ const state = {
   vditorSyncedKey: "",
   collapsedDirs: new Set(),
   diffCtrl: null,
+  diffRequest: 0,
   evtSource: null,
   suppressDirtyEvent: false,
 };
@@ -734,6 +736,10 @@ async function refreshFileLog(resetDefault = false) {
 }
 
 async function setViewMode(mode) {
+  if (state.viewMode !== mode) {
+    state.diffRequest++;
+    state.diffCtrl.release();
+  }
   state.viewMode = mode;
   el["mode-edit"].classList.toggle("active", mode === "edit");
   el["mode-visual-diff"].classList.toggle("active", mode === "visual-diff");
@@ -754,6 +760,7 @@ async function setViewMode(mode) {
   const isEdit = mode === "edit";
   el["editor-pane"].classList.toggle("hidden", !isEdit);
   el["diff-pane"].classList.toggle("hidden", isEdit);
+  document.getElementById("review-tools").classList.toggle("hidden", mode !== "visual-diff");
   el["visual-layout-toggle"].classList.toggle("hidden", mode !== "visual-diff");
   el["wrap-only-changes"].classList.toggle("hidden", mode !== "visual-diff");
   el["code-format-toggle"].classList.toggle("hidden", mode !== "code-diff");
@@ -777,9 +784,11 @@ async function runDiff(baseRef, targetRef) {
   el["select-base-ref"].value = baseRef;
   el["select-target-ref"].value = targetRef;
 
+  const request = ++state.diffRequest;
   const data = await apiFetch(
     `/api/git/diff?path=${encodeURIComponent(state.currentPath)}&base=${encodeURIComponent(baseRef)}&target=${encodeURIComponent(targetRef)}`
   );
+  if (request !== state.diffRequest || data.path !== state.currentPath || state.viewMode === "edit") return;
   await state.diffCtrl.renderDiff(data, {
     mode: state.viewMode === "code-diff" ? "code" : "visual",
     visualLayout: state.visualLayout,
@@ -821,6 +830,12 @@ function connectSSE() {
   }
   const es = new EventSource("/api/events");
   state.evtSource = es;
+
+  es.addEventListener("comments_changed", event => {
+    const review = state.diffCtrl.review;
+    if (JSON.parse(event.data).path === review.path) review.refresh();
+  });
+  es.addEventListener("open", () => state.diffCtrl.review.refresh());
 
   es.addEventListener("tree_changed", async () => {
     await Promise.all([refreshTree(), refreshRepoInfo()]);
@@ -954,6 +969,10 @@ function bindEvents() {
     el["sidebar"].classList.toggle("collapsed");
   });
 
+  document.getElementById("toggle-history").addEventListener("click", event => {
+    const collapsed = el["commit-list"].classList.toggle("hidden");
+    event.currentTarget.setAttribute("aria-expanded", String(!collapsed));
+  });
   el["tab-files"].addEventListener("click", () => switchSidebarTab("files"));
   el["tab-git"].addEventListener("click", () => switchSidebarTab("git"));
   el["file-search"].addEventListener("input", renderTree);
@@ -1192,7 +1211,7 @@ function bindEvents() {
 async function bootstrap() {
   cacheElements();
   setLang(detectInitialLang());
-  state.diffCtrl = new DiffViewController();
+  state.diffCtrl = new DiffViewController(new Review(apiFetch, toast));
   applyTheme(state.theme);
   syncVisualLayoutUI();
   bindEvents();

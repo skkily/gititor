@@ -4,9 +4,9 @@
 
 **Git + [Vditor](https://github.com/Vanessa219/vditor)** — a zero-dependency local Markdown research and Git diff workbench.
 
-Designed for the workflow of **"letting an external AI iteratively edit local Markdown notes while you review diffs, inspect diagrams/tables, and make manual edits in the browser"** (for example, studying Linux kernel internals with evolving outlines, comparison tables, and Mermaid diagrams). There is no built-in chat panel — Gititor stays focused, lightweight, and decoupled from whichever AI CLI, IDE, or editor you prefer.
+Review your AI assistant’s Markdown edits as rendered pages. Leave a comment on a line, let the assistant reply through the [local API](#line-comments-outline-and-local-api), then check the changes and commit from the browser.
 
-![Gititor Screenshot](./docs/screenshot.jpg)
+![Visual Diff showing an observing plan, a revised exposure table, an open line comment and a resolved discussion](./docs/review-en.png)
 
 ---
 
@@ -36,6 +36,18 @@ Designed for the workflow of **"letting an external AI iteratively edit local Ma
   - Automatically detects browser language on first visit and lets you toggle between English and Simplified Chinese anytime from the top bar (updating Vditor's toolbar locale as well).
 - **Zero Runtime Dependencies & Offline-Ready**
   - Pure Python standard-library backend + Vanilla ES Modules frontend with locally vendored Vditor, Pele and diff2html assets (no build step, no external CDN required).
+
+---
+
+## A closer look
+
+**Compare diagrams and tables side by side.** The revised workflow flags blurry frames for review. The table below it shows the new quality thresholds.
+
+![Split view comparing two rendered Mermaid flowcharts and their quality criteria](./docs/compare-en.png)
+
+**Navigate a long document in dark mode.** Pick a revision on the left and jump to a section on the right. The sequence diagram stays in the reading column.
+
+![Git history, a data transfer sequence diagram and the document outline in dark mode](./docs/outline-en.png)
 
 ---
 
@@ -93,6 +105,36 @@ Open the URL printed in the terminal (default: `http://127.0.0.1:8765`).
 
 ---
 
+## Line comments, outline and local API
+
+In **Visual Diff**, hover over a paragraph, quote, table row or code line and click **+**. Check the revision, source line and excerpt before saving. You can also open **Comments** and choose **Add line comment** to enter a line number. Lines are numbered from 1 in the Markdown source. Diagrams default to the opening fence, which you can adjust before saving.
+
+- Toggle **Comments** or **Outline** to open or close the panel. Open comments, completed comments and Git history collapse independently. Click a line number or heading to jump there, expanding hidden context if needed.
+- Comments and source excerpts live in a local SQLite database keyed by the absolute workspace path. The default directory is `${XDG_STATE_HOME:-~/.local/state}/gititor`. Set `GITITOR_STATE_DIR` to change it. Adding a comment leaves Markdown files and Git history untouched.
+- In diagram-heavy files, only a few diagrams render immediately. Others load as you scroll. The page keeps up to eight diagrams beyond the preload area and reclaims older ones, reserving their height so you can scroll back. Long sections render in batches within the same continuous reading view.
+
+An external AI tool can use the existing server port. Gititor does not send documents or comments to an AI service automatically. The server has no login or API authentication. Keep it on a trusted local machine with the default bind address of `127.0.0.1`.
+
+| Request | Usage |
+| --- | --- |
+| `GET /api/comments?status=open&path=notes.md` | Returns `{"comments":[...]}`. Both filters are optional. URL-encode the path. |
+| `GET /api/comments/{id}` | Read the comment, source anchor, reply and version. |
+| `POST /api/comments` | Send `{"path":"notes.md","line":3,"text":"Explain the reasoning"}`. Optionally pass `ref` (default `WORKING`) and the document's `sha256`. |
+| `PATCH /api/comments/{id}` | Update any of `text`, `reply` and `status` (`open` or `done`). Include the latest `version` to detect concurrent updates. |
+
+Fetch open comments first. After making and verifying an edit, use the returned ID and version to reply.
+
+```bash
+base=http://127.0.0.1:8765
+curl -sS "$base/api/comments?status=open"
+curl -sS -X PATCH "$base/api/comments/<id>" -H 'Content-Type: application/json' \
+  -d '{"version":1,"reply":"Added evidence and checked the diagram","status":"done"}'
+```
+
+The original `line` and `sha256` stay fixed. Read the current document with `GET /api/file?path=notes.md&ref=WORKING` before editing. When revisions differ, verify the position using `quote`, `previousLine` and `nextLine`. The UI relocates unambiguous matches and flags uncertain ones. On HTTP 409, read the latest version before retrying. Server-sent events keep browser comments up to date.
+
+---
+
 ## CLI Options
 
 | Flag | Default | Description |
@@ -120,6 +162,7 @@ The browser tests run when Playwright is installed. In a test virtual environmen
 gititor/
 ├── server.py                  # Entry point (ThreadingHTTPServer)
 ├── app/
+│   ├── comments.py            # Local SQLite comment store
 │   ├── git_service.py         # Safe paths, atomic I/O, Git log/diff/commit
 │   ├── md_diff.py             # Markdown block parser, noise filtering & format preservation
 │   ├── watcher.py             # Polling watcher, SSE broadcaster & PREV_DISK snapshots
@@ -129,11 +172,12 @@ gititor/
 │   ├── styles.css             # Light/dark themes, inline/split diff & overview bar styles
 │   ├── i18n.js                # Browser-detected EN/ZH localization dictionary
 │   ├── app.js                 # App state, lazy Vditor init, Git panel & SSE sync
+│   ├── review.js              # Line comments and document outline
 │   ├── diagrams.js            # Shared Pele renderer and diagram viewer
 │   ├── diff_view.js           # Visual Diff (inline/split) & Code Diff controller
 │   └── vendor/                # Locally fetched Vditor, Pele & diff2html (gitignored)
 ├── docs/
-│   └── screenshot.jpg         # README screenshot
+│   └── *.png                  # English and Chinese UI screenshots
 ├── scripts/
 │   ├── fetch_vendor.sh        # Fetches official npm static assets
 │   ├── create_demo_repo.sh    # Generates sample Linux kernel Git repo
