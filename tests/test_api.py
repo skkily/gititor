@@ -602,6 +602,32 @@ class TestWorkbenchAPI(unittest.TestCase):
         self.assertNotIn("外部新内容", forced_disk)
         self.assertIn("保留", forced_disk)
 
+    def test_file_download_working_historical_and_validation(self) -> None:
+        qpath = urllib.parse.quote(self.zh_name)
+        url = f"{self.base_url}/api/file/download?path={qpath}&ref=WORKING"
+        with urllib.request.urlopen(url, timeout=5) as resp:
+            body = resp.read()
+            ctype = resp.headers.get("Content-Type", "")
+            disp = resp.headers.get("Content-Disposition", "")
+        self.assertIn("text/markdown", ctype)
+        self.assertIn("attachment;", disp)
+        self.assertIn(f"filename*=UTF-8''{urllib.parse.quote(self.zh_name, safe='')}", disp)
+        self.assertEqual(body, (self.repo / self.zh_name).read_bytes())
+
+        # Historical ref download appends sanitized ref suffix and returns old content.
+        hist_url = f"{self.base_url}/api/file/download?path={qpath}&ref=HEAD~1"
+        with urllib.request.urlopen(hist_url, timeout=5) as resp:
+            hist_body = resp.read().decode("utf-8")
+            hist_disp = resp.headers.get("Content-Disposition", "")
+        self.assertIn("-HEAD-1.md", urllib.parse.unquote(hist_disp))
+        self.assertNotIn("B --> C", hist_body)
+
+        # Validation: path traversal -> 400, non-.md -> 400, missing .md -> 404.
+        self.assertEqual(self._req("/api/file/download?path=../secret.md")[0], 400)
+        (self.repo / "plain.txt").write_text("hi", encoding="utf-8")
+        self.assertEqual(self._req("/api/file/download?path=plain.txt")[0], 400)
+        self.assertEqual(self._req("/api/file/download?path=missing.md")[0], 404)
+
 
 if __name__ == "__main__":
     unittest.main()

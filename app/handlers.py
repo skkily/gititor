@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import mimetypes
 import queue
+import re
 import urllib.parse
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler
@@ -38,6 +39,18 @@ EXTRA_MIME_TYPES = {
 
 for ext, mime in EXTRA_MIME_TYPES.items():
     mimetypes.add_type(mime, ext)
+
+
+def _content_disposition_attachment(filename: str) -> str:
+    """Build a safe Content-Disposition header with ASCII fallback and UTF-8 filename*."""
+    clean_name = re.sub(r'[\r\n"\\/]+', "_", filename).strip() or "document.md"
+    stem = Path(clean_name).stem
+    suffix = Path(clean_name).suffix or ".md"
+    ascii_stem = re.sub(r"[^A-Za-z0-9._-]+", "_", stem).strip("_")
+    ascii_suffix = re.sub(r"[^A-Za-z0-9._-]+", "", suffix) or ".md"
+    ascii_name = f"{ascii_stem}{ascii_suffix}" if ascii_stem else f"document{ascii_suffix}"
+    encoded_utf8 = urllib.parse.quote(clean_name, safe="")
+    return f'attachment; filename="{ascii_name}"; filename*=UTF-8\'\'{encoded_utf8}'
 
 
 class AppContext:
@@ -213,6 +226,36 @@ def make_handler_class(ctx: AppContext) -> type[BaseHTTPRequestHandler]:
                     self._send_json({"items": ctx.git_service.list_markdown_tree()})
                     return
 
+                if path == "/api/file/download":
+                    rel_path = qparam("path")
+                    ref = qparam("ref", "WORKING")
+                    prev_content = ctx.watcher.get_prev_disk(rel_path) if ref == "PREV_DISK" else None
+                    data = ctx.git_service.read_file_at_ref(rel_path, ref, prev_disk_content=prev_content)
+                    if not data["path"].lower().endswith(".md"):
+                        raise BadRequestError("仅支持下载 Markdown 文件")
+                    if not data["exists"]:
+                        self._send_error_json("文件不存在", HTTPStatus.NOT_FOUND)
+                        return
+                    base_name = Path(data["path"]).name
+                    if data["ref"] not in ("WORKING", "PREV_DISK", "EMPTY"):
+                        short_ref = (
+                            data["ref"][:7]
+                            if re.fullmatch(r"[0-9a-f]{40}", data["ref"], re.IGNORECASE)
+                            else re.sub(r"[/~^]+", "-", data["ref"])
+                        )
+                        dl_name = f"{Path(base_name).stem}-{short_ref}{Path(base_name).suffix}"
+                    else:
+                        dl_name = base_name
+                    payload = data["content"].encode("utf-8")
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("Content-Type", "text/markdown; charset=utf-8")
+                    self.send_header("Content-Disposition", _content_disposition_attachment(dl_name))
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.end_headers()
+                    self.wfile.write(payload)
+                    return
+
                 if path == "/api/file":
                     rel_path = qparam("path")
                     ref = qparam("ref", "WORKING")
@@ -298,6 +341,36 @@ def make_handler_class(ctx: AppContext) -> type[BaseHTTPRequestHandler]:
             parsed = urllib.parse.urlsplit(self.path)
             path = parsed.path
             try:
+                if path == "/api/file/download":
+                    rel_path = qparam("path")
+                    ref = qparam("ref", "WORKING")
+                    prev_content = ctx.watcher.get_prev_disk(rel_path) if ref == "PREV_DISK" else None
+                    data = ctx.git_service.read_file_at_ref(rel_path, ref, prev_disk_content=prev_content)
+                    if not data["path"].lower().endswith(".md"):
+                        raise BadRequestError("仅支持下载 Markdown 文件")
+                    if not data["exists"]:
+                        self._send_error_json("文件不存在", HTTPStatus.NOT_FOUND)
+                        return
+                    base_name = Path(data["path"]).name
+                    if data["ref"] not in ("WORKING", "PREV_DISK", "EMPTY"):
+                        short_ref = (
+                            data["ref"][:7]
+                            if re.fullmatch(r"[0-9a-f]{40}", data["ref"], re.IGNORECASE)
+                            else re.sub(r"[/~^]+", "-", data["ref"])
+                        )
+                        dl_name = f"{Path(base_name).stem}-{short_ref}{Path(base_name).suffix}"
+                    else:
+                        dl_name = base_name
+                    payload = data["content"].encode("utf-8")
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("Content-Type", "text/markdown; charset=utf-8")
+                    self.send_header("Content-Disposition", _content_disposition_attachment(dl_name))
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.end_headers()
+                    self.wfile.write(payload)
+                    return
+
                 if path == "/api/file":
                     body = self._read_json_body()
                     rel_path = body.get("path", "")

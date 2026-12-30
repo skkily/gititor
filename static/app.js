@@ -46,6 +46,7 @@ function cacheElements() {
     "mode-edit",
     "mode-visual-diff",
     "mode-code-diff",
+    "btn-download",
     "btn-save",
     "btn-commit",
     "btn-lang",
@@ -306,6 +307,7 @@ function setSaveStatus(label, cls) {
 
 function setDirty(dirty) {
   state.isDirty = dirty;
+  el["btn-download"].disabled = !state.currentPath;
   el["btn-save"].disabled = !state.currentPath || (!dirty && !state.isSaving);
   if (dirty) {
     setSaveStatus(t("status.dirty"), "status-dirty");
@@ -922,6 +924,34 @@ function connectSSE() {
   });
 }
 
+function downloadCurrentFile() {
+  if (!state.currentPath) return;
+  const parts = state.currentPath.split("/");
+  const baseName = parts[parts.length - 1] || "document.md";
+  if (state.isDirty && state.vditorReady) {
+    const blob = new Blob([state.vditor.getValue()], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = baseName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return;
+  }
+  const ref =
+    state.viewMode !== "edit" && state.targetRef && state.targetRef !== "EMPTY"
+      ? state.targetRef
+      : "WORKING";
+  const a = document.createElement("a");
+  a.href = `/api/file/download?path=${encodeURIComponent(state.currentPath)}&ref=${encodeURIComponent(ref)}`;
+  a.download = "";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
 function bindEvents() {
   el["btn-toggle-sidebar"].addEventListener("click", () => {
     el["sidebar"].classList.toggle("collapsed");
@@ -946,6 +976,7 @@ function bindEvents() {
     applyTheme(state.theme === "dark" ? "light" : "dark");
   });
 
+  el["btn-download"].addEventListener("click", downloadCurrentFile);
   el["btn-save"].addEventListener("click", () => saveCurrentFile(false));
 
   el["mode-edit"].addEventListener("click", async () => {
