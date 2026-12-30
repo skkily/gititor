@@ -21,6 +21,7 @@ Review your AI assistant’s Markdown edits as rendered pages. Select text and a
   - Keeps unchanged text in a continuous reading flow without individual paragraph cards, including when you expand context in “Changes only” mode.
   - **Mermaid diagrams** use [Pele](https://pele.run/) in both the editor and visual diff. Diagrams adapt to the text column as you resize the window or toggle the sidebar. Click a diagram in the diff or use the expand button in the editor to switch between actual size and fit to window. Click the diagram itself in the editor to edit its source.
   - **GFM tables** wrap cell contents first and scroll horizontally only when the columns cannot fit. Modified tables scroll in sync across the two versions.
+  - **Local images & SVGs**: relative paths (`./`, `../`, subdirectories) render in both Visual Diff (version-aware across commits) and Edit mode without altering saved Markdown paths.
   - Normalizes and preserves untouched formatting (table padding/dashes, checklist spacing/casing) so Vditor/Lute saves don't pollute `git diff`.
 - **Wide VS Code-Style Change Overview Bar (38px)**
   - Docked on the right side of both Visual Diff and Code Diff, proportionally marking **Added (green)**, **Modified (amber)**, and **Removed (red)** blocks.

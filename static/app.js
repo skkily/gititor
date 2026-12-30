@@ -1,4 +1,5 @@
 import "/diagrams.js";
+import { rewriteLocalAssets } from "/assets.js";
 import { Review } from "/review.js";
 import { DiffViewController } from "/diff_view.js";
 import { applyDomTranslations, detectInitialLang, getLang, setLang, t } from "/i18n.js";
@@ -31,7 +32,38 @@ const state = {
   diffRequest: 0,
   evtSource: null,
   suppressDirtyEvent: false,
+  editorAssetMap: new Map(),
+  editorAssetObserver: null,
 };
+
+let rewritingEditorAssets = false;
+
+function rewriteEditorAssets() {
+  if (rewritingEditorAssets || !state.currentPath) return;
+  const mount = document.getElementById("vditor-mount");
+  if (!mount) return;
+  rewritingEditorAssets = true;
+  try {
+    rewriteLocalAssets(mount, state.currentPath, "WORKING", { assetMap: state.editorAssetMap });
+  } finally {
+    rewritingEditorAssets = false;
+  }
+}
+
+function getEditorMarkdown() {
+  if (!state.vditor) return "";
+  let md = state.vditor.getValue();
+  if (state.editorAssetMap.size > 0 && md.includes("/api/asset?")) {
+    for (const [assetUrl, origSrc] of state.editorAssetMap.entries()) {
+      md = md.replaceAll(assetUrl, origSrc);
+      const htmlEscaped = assetUrl.replaceAll("&", "&amp;");
+      if (htmlEscaped !== assetUrl) {
+        md = md.replaceAll(htmlEscaped, origSrc);
+      }
+    }
+  }
+  return md;
+}
 
 const el = {};
 
@@ -236,13 +268,24 @@ function initVditor() {
         "preview",
         "fullscreen",
       ],
-      input: (value) => {
+      input: () => {
         if (state.suppressDirtyEvent) return;
-        const dirty = value !== state.editorBaseline;
+        const dirty = getEditorMarkdown() !== state.editorBaseline;
         setDirty(dirty);
       },
       after: () => {
         state.vditorReady = true;
+        const mount = document.getElementById("vditor-mount");
+        if (mount) {
+          if (state.editorAssetObserver) state.editorAssetObserver.disconnect();
+          state.editorAssetObserver = new MutationObserver(() => rewriteEditorAssets());
+          state.editorAssetObserver.observe(mount, {
+            childList: true,
+            subtree: true,
+            attributes: true,
+            attributeFilter: ["src"],
+          });
+        }
         resolve();
       },
     });
@@ -256,9 +299,13 @@ async function switchLanguage() {
 
   // Preserve editor content/dirty state when re-mounting Vditor for the new locale.
   if (state.vditor && state.vditorReady) {
-    const preservedValue = state.vditor.getValue();
+    const preservedValue = getEditorMarkdown();
     const preservedBaseline = state.editorBaseline;
     const preservedDirty = state.isDirty;
+    if (state.editorAssetObserver) {
+      state.editorAssetObserver.disconnect();
+      state.editorAssetObserver = null;
+    }
     try {
       state.vditor.destroy();
     } catch {
@@ -457,8 +504,10 @@ function setEditorContent(markdown, preserveScroll = false) {
   const prevScrollTop = scrollEl ? scrollEl.scrollTop : 0;
 
   state.suppressDirtyEvent = true;
+  state.editorAssetMap.clear();
   state.vditor.setValue(markdown, !preserveScroll);
-  state.editorBaseline = state.vditor.getValue();
+  rewriteEditorAssets();
+  state.editorBaseline = getEditorMarkdown();
   state.suppressDirtyEvent = false;
 
   if (preserveScroll) {
@@ -540,7 +589,7 @@ async function openFile(relPath, options = {}) {
 
 async function saveCurrentFile(force = false) {
   if (!state.currentPath || !state.vditorReady) return false;
-  const content = state.vditor.getValue();
+  const content = getEditorMarkdown();
   state.isSaving = true;
   setSaveStatus(t("status.saving"), "status-idle");
   el["btn-save"].disabled = true;
@@ -929,7 +978,7 @@ function downloadCurrentFile() {
   const parts = state.currentPath.split("/");
   const baseName = parts[parts.length - 1] || "document.md";
   if (state.isDirty && state.vditorReady) {
-    const blob = new Blob([state.vditor.getValue()], { type: "text/markdown;charset=utf-8" });
+    const blob = new Blob([getEditorMarkdown()], { type: "text/markdown;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;

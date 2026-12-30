@@ -1341,6 +1341,11 @@ html[data-theme="dark"] .overview-marker.mk-removed { background: #f85149; }
   background: transparent !important;
 }
 
+.diff-visual-container .vditor-reset img {
+  max-width: 100%;
+  height: auto;
+}
+
 .vditor-reset table {
   overflow-x: auto;
   scrollbar-width: thin;

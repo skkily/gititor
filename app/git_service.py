@@ -118,6 +118,16 @@ class GitService:
         if not self.root_dir.exists():
             raise FileNotFoundError(f"工作目录不存在: {self.root_dir}")
 
+    def _run_git_bytes(self, args: list[str]) -> subprocess.CompletedProcess[bytes]:
+        cmd = ["git", "-c", "core.quotepath=false", *args]
+        return subprocess.run(
+            cmd,
+            cwd=str(self.root_dir),
+            shell=False,
+            capture_output=True,
+            text=False,
+        )
+
     def _run_git(self, args: list[str], check: bool = False) -> subprocess.CompletedProcess[str]:
         cmd = ["git", "-c", "core.quotepath=false", *args]
         proc = subprocess.run(
@@ -473,6 +483,46 @@ class GitService:
             "sha256": sha256_text(content),
             "mtime": 0.0,
         }
+
+    def read_asset_at_ref(
+        self,
+        rel_path: str,
+        ref: str = "WORKING",
+        *,
+        max_bytes: int = 50 * 1024 * 1024,
+    ) -> dict[str, Any]:
+        """Read a binary image/SVG asset from WORKING or a Git revision."""
+        target, norm_rel = resolve_safe_path(self.root_dir, rel_path)
+        valid_ref = validate_git_ref(ref)
+
+        if valid_ref == "EMPTY":
+            return {"path": norm_rel, "ref": "EMPTY", "exists": False, "data": b""}
+
+        if valid_ref in ("WORKING", "PREV_DISK"):
+            if target.exists() and target.is_file():
+                if target.stat().st_size > max_bytes:
+                    raise BadRequestError("资源文件过大")
+                return {
+                    "path": norm_rel,
+                    "ref": valid_ref,
+                    "exists": True,
+                    "data": target.read_bytes(),
+                }
+            if valid_ref == "PREV_DISK" and self.has_head():
+                fallback = self.read_asset_at_ref(norm_rel, "HEAD", max_bytes=max_bytes)
+                fallback["ref"] = "PREV_DISK"
+                return fallback
+            return {"path": norm_rel, "ref": valid_ref, "exists": False, "data": b""}
+
+        if not self.is_git_repo():
+            return {"path": norm_rel, "ref": valid_ref, "exists": False, "data": b""}
+
+        proc = self._run_git_bytes(["show", f"{valid_ref}:{norm_rel}"])
+        if proc.returncode != 0:
+            return {"path": norm_rel, "ref": valid_ref, "exists": False, "data": b""}
+        if len(proc.stdout) > max_bytes:
+            raise BadRequestError("资源文件过大")
+        return {"path": norm_rel, "ref": valid_ref, "exists": True, "data": proc.stdout}
 
     def get_file_log(
         self,

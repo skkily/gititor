@@ -13,9 +13,21 @@ from pathlib import Path
 from typing import Any
 
 from app.comments import CommentConflict, CommentStore
-from app.git_service import BadRequestError, ConflictError, GitError, GitService
+from app.git_service import BadRequestError, ConflictError, GitError, GitService, resolve_safe_path
 from app.md_diff import compute_block_diff
 from app.watcher import RepoWatcher
+
+ASSET_MIME_TYPES = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".svg": "image/svg+xml",
+    ".bmp": "image/bmp",
+    ".ico": "image/x-icon",
+    ".avif": "image/avif",
+}
 
 EXTRA_MIME_TYPES = {
     ".js": "application/javascript; charset=utf-8",
@@ -226,6 +238,33 @@ def make_handler_class(ctx: AppContext) -> type[BaseHTTPRequestHandler]:
                     self._send_json({"items": ctx.git_service.list_markdown_tree()})
                     return
 
+                if path == "/api/asset":
+                    rel_path = qparam("path")
+                    ref = qparam("ref", "WORKING")
+                    _, norm_rel = resolve_safe_path(ctx.git_service.root_dir, rel_path)
+                    ext = Path(norm_rel).suffix.lower()
+                    mime = ASSET_MIME_TYPES.get(ext)
+                    if not mime:
+                        raise BadRequestError("仅支持图片与 SVG 资源")
+                    data = ctx.git_service.read_asset_at_ref(norm_rel, ref)
+                    if not data["exists"]:
+                        self._send_error_json("资源不存在", HTTPStatus.NOT_FOUND)
+                        return
+                    raw = data["data"]
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("Content-Type", mime)
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                    if ext == ".svg":
+                        self.send_header("Content-Security-Policy", "sandbox")
+                    if re.fullmatch(r"[0-9a-f]{40}", data["ref"], re.IGNORECASE):
+                        self.send_header("Cache-Control", "private, max-age=3600")
+                    else:
+                        self.send_header("Cache-Control", "no-store")
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.end_headers()
+                    self.wfile.write(raw)
+                    return
+
                 if path == "/api/file/download":
                     rel_path = qparam("path")
                     ref = qparam("ref", "WORKING")
@@ -341,6 +380,33 @@ def make_handler_class(ctx: AppContext) -> type[BaseHTTPRequestHandler]:
             parsed = urllib.parse.urlsplit(self.path)
             path = parsed.path
             try:
+                if path == "/api/asset":
+                    rel_path = qparam("path")
+                    ref = qparam("ref", "WORKING")
+                    _, norm_rel = resolve_safe_path(ctx.git_service.root_dir, rel_path)
+                    ext = Path(norm_rel).suffix.lower()
+                    mime = ASSET_MIME_TYPES.get(ext)
+                    if not mime:
+                        raise BadRequestError("仅支持图片与 SVG 资源")
+                    data = ctx.git_service.read_asset_at_ref(norm_rel, ref)
+                    if not data["exists"]:
+                        self._send_error_json("资源不存在", HTTPStatus.NOT_FOUND)
+                        return
+                    raw = data["data"]
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("Content-Type", mime)
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                    if ext == ".svg":
+                        self.send_header("Content-Security-Policy", "sandbox")
+                    if re.fullmatch(r"[0-9a-f]{40}", data["ref"], re.IGNORECASE):
+                        self.send_header("Cache-Control", "private, max-age=3600")
+                    else:
+                        self.send_header("Cache-Control", "no-store")
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.end_headers()
+                    self.wfile.write(raw)
+                    return
+
                 if path == "/api/file/download":
                     rel_path = qparam("path")
                     ref = qparam("ref", "WORKING")

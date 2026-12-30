@@ -628,6 +628,52 @@ class TestWorkbenchAPI(unittest.TestCase):
         self.assertEqual(self._req("/api/file/download?path=plain.txt")[0], 400)
         self.assertEqual(self._req("/api/file/download?path=missing.md")[0], 404)
 
+    def test_local_image_and_svg_assets_across_revisions(self) -> None:
+        assets_dir = self.repo / "docs" / "assets"
+        assets_dir.mkdir(parents=True)
+        svg_v1 = b'<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect fill="red" width="40" height="20"/></svg>'
+        svg_v2 = b'<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect fill="green" width="40" height="20"/></svg>'
+        # Minimal valid 1x1 PNG
+        png_bytes = (
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+            b"\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\xcf\xc0"
+            b"\x00\x00\x03\x01\x01\x00\x18\xdd\x8d\xb0\x00\x00\x00\x00IEND\xaeB`\x82"
+        )
+        svg_path = assets_dir / "diagram.svg"
+        png_name = "图 1.png"
+        png_path = assets_dir / png_name
+        svg_path.write_bytes(svg_v1)
+        png_path.write_bytes(png_bytes)
+        _git(self.repo, "add", "docs/assets")
+        _git(self.repo, "commit", "-m", "assets: add v1")
+
+        # Update SVG in WORKING while HEAD retains v1.
+        svg_path.write_bytes(svg_v2)
+
+        with urllib.request.urlopen(f"{self.base_url}/api/asset?path=docs/assets/diagram.svg&ref=WORKING", timeout=5) as r:
+            self.assertEqual(r.read(), svg_v2)
+            self.assertEqual(r.headers.get("Content-Type"), "image/svg+xml")
+            self.assertEqual(r.headers.get("Content-Security-Policy"), "sandbox")
+            self.assertEqual(r.headers.get("X-Content-Type-Options"), "nosniff")
+
+        with urllib.request.urlopen(f"{self.base_url}/api/asset?path=docs/assets/diagram.svg&ref=HEAD", timeout=5) as r:
+            self.assertEqual(r.read(), svg_v1)
+
+        enc_png = urllib.parse.quote(f"docs/assets/{png_name}")
+        with urllib.request.urlopen(f"{self.base_url}/api/asset?path={enc_png}&ref=WORKING", timeout=5) as r:
+            self.assertEqual(r.read(), png_bytes)
+            self.assertEqual(r.headers.get("Content-Type"), "image/png")
+
+        # Security and validation checks.
+        self.assertEqual(self._req("/api/asset?path=../escape.png")[0], 400)
+        self.assertEqual(self._req(f"/api/asset?path={urllib.parse.quote(self.zh_name)}")[0], 400)
+        self.assertEqual(self._req("/api/asset?path=docs/assets/missing.png")[0], 404)
+
+        code, raw, ctype = self._req("/assets.js")
+        self.assertEqual(code, 200)
+        self.assertIn("javascript", ctype)
+        self.assertTrue(raw)
+
 
 if __name__ == "__main__":
     unittest.main()

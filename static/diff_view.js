@@ -4,6 +4,7 @@
  */
 
 import { t } from "/i18n.js";
+import { rewriteLocalAssets } from "/assets.js";
 
 const KIND_KEYS = {
   mermaid: "diff.kindMermaid",
@@ -631,7 +632,7 @@ export class DiffViewController {
     markdown,
     previewOpts,
     seq,
-    { allowFrontMatter = false, listStart = null } = {}
+    { allowFrontMatter = false, listStart = null, docPath = "", ref = "WORKING" } = {}
   ) {
     if (seq !== this.renderSeq) return;
     if (!markdown || !markdown.trim()) {
@@ -641,6 +642,9 @@ export class DiffViewController {
     const renderMd = prepareFragmentForPreview(markdown, { allowFrontMatter, listStart });
     try {
       await window.Vditor.preview(el, renderMd, previewOpts);
+      if (seq === this.renderSeq && docPath) {
+        rewriteLocalAssets(el, docPath, ref, { onLoad: () => this.scheduleOverviewRefresh() });
+      }
     } catch (err) {
       el.textContent = markdown;
       console.warn("Vditor.preview failed for block:", err);
@@ -890,6 +894,8 @@ export class DiffViewController {
       await this._renderMarkdownInto(item.el, item.md, previewOpts, seq, {
         allowFrontMatter: Boolean(item.allowFrontMatter),
         listStart: item.listStart ?? null,
+        docPath: item.docPath || "",
+        ref: item.ref || "WORKING",
       });
       if (seq !== this.renderSeq) {
         return;
@@ -939,6 +945,8 @@ export class DiffViewController {
       const columns = built.targets.map((item, idx) => {
         item.old = blk.status === "removed" || (built.targets.length === 2 && idx === 0);
         item.start = item.old ? blk.oldStartLine : blk.newStartLine;
+        item.docPath = diffData.path;
+        item.ref = item.old ? diffData.baseRef : diffData.targetRef;
         return renderSections(item, item.old ? this.review.base : this.review.target);
       });
       // Alternate columns so both sides become readable at the same time.
