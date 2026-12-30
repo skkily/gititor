@@ -34,6 +34,8 @@ const state = {
   suppressDirtyEvent: false,
   editorAssetMap: new Map(),
   editorAssetObserver: null,
+  commitItems: [],
+  commitStatusPromise: null,
 };
 
 let rewritingEditorAssets = false;
@@ -120,6 +122,11 @@ function cacheElements() {
     "modal-commit",
     "commit-message",
     "commit-open-comments-warn",
+    "commit-files-count",
+    "btn-commit-select-current",
+    "btn-commit-select-md",
+    "btn-commit-select-all",
+    "commit-file-list",
     "commit-error",
     "btn-confirm-commit",
     "modal-new-file",
@@ -1001,6 +1008,82 @@ function downloadCurrentFile() {
   a.remove();
 }
 
+function updateCommitCount() {
+  const boxes = el["commit-file-list"].querySelectorAll('input[type="checkbox"]');
+  const checked = el["commit-file-list"].querySelectorAll('input[type="checkbox"]:checked');
+  el["commit-files-count"].textContent = boxes.length
+    ? t("modal.commitFilesCount", { selected: checked.length, total: boxes.length })
+    : "";
+}
+
+function applyCommitSelection(mode) {
+  const byPath = new Map(state.commitItems.map((item) => [item.path, item]));
+  el["commit-file-list"].querySelectorAll('input[type="checkbox"]').forEach((box) => {
+    const item = byPath.get(box.dataset.path);
+    if (!item) return;
+    if (mode === "current") {
+      box.checked = Boolean(item.isCurrent || item.linkedToCurrent);
+    } else if (mode === "md") {
+      box.checked = Boolean(item.isMarkdown);
+    } else {
+      box.checked = true;
+    }
+  });
+  updateCommitCount();
+}
+
+function renderCommitFileList(items) {
+  const list = el["commit-file-list"];
+  list.innerHTML = "";
+  const hasCurrentGroup = Boolean(state.currentPath) && items.some((x) => x.isCurrent || x.linkedToCurrent);
+  el["btn-commit-select-current"].classList.toggle("hidden", !hasCurrentGroup);
+  if (!items.length) {
+    const empty = document.createElement("div");
+    empty.className = "commit-file-empty";
+    empty.textContent = t("modal.commitNoFiles");
+    list.appendChild(empty);
+    updateCommitCount();
+    return;
+  }
+  for (const item of items) {
+    const label = document.createElement("label");
+    label.className = "commit-file-item";
+    label.title = item.oldPath ? `${item.oldPath} → ${item.path}` : item.path;
+
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.dataset.path = item.path;
+    if (item.oldPath) cb.dataset.oldPath = item.oldPath;
+    cb.addEventListener("change", updateCommitCount);
+    label.appendChild(cb);
+
+    const badge = document.createElement("span");
+    badge.className = `git-badge git-${item.status}`;
+    badge.textContent = item.status;
+    label.appendChild(badge);
+
+    const pathSpan = document.createElement("span");
+    pathSpan.className = "commit-file-path";
+    pathSpan.textContent = item.oldPath ? `${item.oldPath} → ${item.path}` : item.path;
+    label.appendChild(pathSpan);
+
+    if (item.isCurrent) {
+      const tag = document.createElement("span");
+      tag.className = "commit-file-tag tag-current";
+      tag.textContent = t("modal.commitBadgeCurrent");
+      label.appendChild(tag);
+    } else if (item.linkedToCurrent) {
+      const tag = document.createElement("span");
+      tag.className = "commit-file-tag tag-linked";
+      tag.textContent = t("modal.commitBadgeLinked");
+      label.appendChild(tag);
+    }
+
+    list.appendChild(label);
+  }
+  updateCommitCount();
+}
+
 function bindEvents() {
   el["btn-toggle-sidebar"].addEventListener("click", () => {
     el["sidebar"].classList.toggle("collapsed");
@@ -1148,14 +1231,57 @@ function bindEvents() {
   el["btn-commit"].addEventListener("click", async () => {
     el["commit-error"].classList.add("hidden");
     el["commit-open-comments-warn"].classList.add("hidden");
-    el["commit-message"].value = state.currentPath
+    const defaultMsg = state.currentPath
       ? t("modal.commitDefaultMsg", { path: state.currentPath })
-      : "";
+      : t("modal.commitDefaultRepoMsg");
+    el["commit-message"].value = defaultMsg;
+    state.commitItems = [];
+    el["commit-files-count"].textContent = "";
+    el["commit-file-list"].innerHTML = `<div class="commit-file-empty">${escapeHtml(t("modal.commitLoadingFiles"))}</div>`;
     openModal("modal-commit");
     el["commit-message"].focus();
     el["commit-message"].select();
-    if (state.currentPath) {
-      const targetPath = state.currentPath;
+
+    const targetPath = state.currentPath;
+    const statusUrl = targetPath
+      ? `/api/git/status?path=${encodeURIComponent(targetPath)}`
+      : "/api/git/status";
+    const statusTask = (async () => {
+      try {
+        const data = await apiFetch(statusUrl);
+        let items = Array.isArray(data.items) ? data.items : [];
+        if (state.isDirty && targetPath && !items.some((x) => x.path === targetPath)) {
+          items = [
+            {
+              path: targetPath,
+              oldPath: "",
+              status: "M",
+              isMarkdown: true,
+              isAsset: false,
+              isCurrent: true,
+              linkedToCurrent: false,
+            },
+            ...items,
+          ];
+        }
+        if (state.currentPath !== targetPath) return;
+        state.commitItems = items;
+        renderCommitFileList(items);
+        const hasCurrentGroup = items.some((x) => x.isCurrent || x.linkedToCurrent);
+        applyCommitSelection(hasCurrentGroup ? "current" : "all");
+        if (!hasCurrentGroup && items.length > 0 && el["commit-message"].value === defaultMsg) {
+          el["commit-message"].value = t("modal.commitDefaultRepoMsg");
+          el["commit-message"].select();
+        }
+      } catch (err) {
+        if (state.currentPath !== targetPath) return;
+        el["commit-file-list"].innerHTML = `<div class="commit-file-empty">${escapeHtml(err.message)}</div>`;
+      }
+    })();
+    state.commitStatusPromise = statusTask;
+
+    const commentTask = (async () => {
+      if (!targetPath) return;
       let openCount = 0;
       const review = state.diffCtrl && state.diffCtrl.review;
       if (review && review.path === targetPath && Array.isArray(review.items)) {
@@ -1172,12 +1298,16 @@ function bindEvents() {
         el["commit-open-comments-warn"].textContent = t("modal.commitOpenComments", { n: openCount });
         el["commit-open-comments-warn"].classList.remove("hidden");
       }
-    }
+    })();
+    await Promise.all([statusTask, commentTask]);
   });
+
+  el["btn-commit-select-current"].addEventListener("click", () => applyCommitSelection("current"));
+  el["btn-commit-select-md"].addEventListener("click", () => applyCommitSelection("md"));
+  el["btn-commit-select-all"].addEventListener("click", () => applyCommitSelection("all"));
 
   el["btn-confirm-commit"].addEventListener("click", async () => {
     const msg = el["commit-message"].value.trim();
-    const scope = document.querySelector('input[name="commit-scope"]:checked')?.value || "current";
     if (!msg) {
       el["commit-error"].textContent = t("modal.commitEmptyError");
       el["commit-error"].classList.remove("hidden");
@@ -1186,17 +1316,30 @@ function bindEvents() {
     el["btn-confirm-commit"].disabled = true;
     el["commit-error"].classList.add("hidden");
     try {
-      if (state.isDirty && state.currentPath && state.vditorReady) {
+      if (state.commitStatusPromise) {
+        await state.commitStatusPromise;
+      }
+      const checkedBoxes = Array.from(
+        el["commit-file-list"].querySelectorAll('input[type="checkbox"]:checked')
+      );
+      const pathSet = new Set();
+      for (const box of checkedBoxes) {
+        if (box.dataset.oldPath) pathSet.add(box.dataset.oldPath);
+        if (box.dataset.path) pathSet.add(box.dataset.path);
+      }
+      const paths = Array.from(pathSet);
+      if (paths.length === 0) {
+        el["commit-error"].textContent = t("modal.commitNoneSelected");
+        el["commit-error"].classList.remove("hidden");
+        return;
+      }
+      if (state.isDirty && state.currentPath && state.vditorReady && pathSet.has(state.currentPath)) {
         const saved = await saveCurrentFile(false);
         if (!saved) return;
       }
-      const payload = {
-        message: msg,
-        paths: scope === "current" && state.currentPath ? [state.currentPath] : null,
-      };
       const res = await apiFetch("/api/git/commit", {
         method: "POST",
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ message: msg, paths }),
       });
       closeModal("modal-commit");
       hideBanner();

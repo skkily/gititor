@@ -674,6 +674,77 @@ class TestWorkbenchAPI(unittest.TestCase):
         self.assertIn("javascript", ctype)
         self.assertTrue(raw)
 
+    def test_git_status_lists_non_md_files_links_assets_and_commits_selected_paths(self) -> None:
+        (self.repo / "docs" / "sub" / "img").mkdir(parents=True)
+        (self.repo / "docs" / "assets").mkdir(parents=True)
+        (self.repo / "scripts").mkdir(parents=True)
+
+        note_path = self.repo / "docs" / "sub" / "note.md"
+        note_path.write_text(
+            "# Notes\n\n"
+            "![arch](../assets/arch.svg)\n\n"
+            '<img src="./img/pic.png" alt="pic">\n\n'
+            "```markdown\n"
+            "![ignored](../assets/ignored.svg)\n"
+            "```\n",
+            encoding="utf-8",
+        )
+        svg_path = self.repo / "docs" / "assets" / "arch.svg"
+        svg_path.write_text('<svg xmlns="http://www.w3.org/2000/svg"></svg>', encoding="utf-8")
+        (self.repo / "docs" / "sub" / "img" / "pic.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+        (self.repo / "docs" / "assets" / "ignored.svg").write_text("<svg/>", encoding="utf-8")
+        (self.repo / "scripts" / "tool.py").write_text("print('hi')\n", encoding="utf-8")
+
+        qdoc = urllib.parse.quote("docs/sub/note.md")
+        code, status, _ = self._req(f"/api/git/status?path={qdoc}")
+        self.assertEqual(code, 200)
+        by_path = {item["path"]: item for item in status["items"]}
+        self.assertEqual(
+            set(by_path),
+            {
+                "docs/sub/note.md",
+                "docs/assets/arch.svg",
+                "docs/sub/img/pic.png",
+                "docs/assets/ignored.svg",
+                "scripts/tool.py",
+            },
+        )
+        self.assertTrue(by_path["docs/sub/note.md"]["isCurrent"])
+        self.assertTrue(by_path["docs/sub/note.md"]["isMarkdown"])
+        self.assertTrue(by_path["docs/assets/arch.svg"]["linkedToCurrent"])
+        self.assertTrue(by_path["docs/assets/arch.svg"]["isAsset"])
+        self.assertTrue(by_path["docs/sub/img/pic.png"]["linkedToCurrent"])
+        self.assertFalse(by_path["docs/assets/ignored.svg"]["linkedToCurrent"])
+        self.assertFalse(by_path["scripts/tool.py"]["linkedToCurrent"])
+        self.assertFalse(by_path["scripts/tool.py"]["isMarkdown"])
+
+        # Commit only note + linked assets; unrelated files stay uncommitted.
+        code, _, _ = self._req(
+            "/api/git/commit",
+            "POST",
+            {
+                "message": "docs: add note with assets",
+                "paths": ["docs/sub/note.md", "docs/assets/arch.svg", "docs/sub/img/pic.png"],
+            },
+        )
+        self.assertEqual(code, 200)
+        rem = [x["path"] for x in self._req("/api/git/status")[1]["items"]]
+        self.assertEqual(set(rem), {"docs/assets/ignored.svg", "scripts/tool.py"})
+
+        # Deleting a tracked non-Markdown file shows status="D" and commits cleanly via paths.
+        svg_path.unlink()
+        after_del = {x["path"]: x for x in self._req("/api/git/status")[1]["items"]}
+        self.assertEqual(after_del["docs/assets/arch.svg"]["status"], "D")
+        code, _, _ = self._req(
+            "/api/git/commit",
+            "POST",
+            {"message": "chore: remove old svg", "paths": ["docs/assets/arch.svg"]},
+        )
+        self.assertEqual(code, 200)
+        rem2 = [x["path"] for x in self._req("/api/git/status")[1]["items"]]
+        self.assertNotIn("docs/assets/arch.svg", rem2)
+        self.assertEqual(set(rem2), {"docs/assets/ignored.svg", "scripts/tool.py"})
+
 
 if __name__ == "__main__":
     unittest.main()

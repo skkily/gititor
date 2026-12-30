@@ -304,6 +304,10 @@ def make_handler_class(ctx: AppContext) -> type[BaseHTTPRequestHandler]:
                     self._send_json(data)
                     return
 
+                if path == "/api/git/status":
+                    self._send_json(ctx.git_service.get_working_status(qparam("path")))
+                    return
+
                 if path == "/api/git/log":
                     rel_path = qparam("path")
                     try:

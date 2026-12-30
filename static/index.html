@@ -256,7 +256,7 @@
 
   <!-- Commit Modal -->
   <div id="modal-commit" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-commit-title">
-    <div class="modal-card">
+    <div class="modal-card modal-card-commit">
       <div class="modal-header">
         <h3 id="modal-commit-title" data-i18n="modal.commitTitle">提交到 Git</h3>
         <button class="icon-btn modal-close" data-close="modal-commit" aria-label="关闭" data-i18n-aria="action.close">&times;</button>
@@ -265,15 +265,16 @@
         <label class="field-label" for="commit-message" data-i18n="modal.commitMsgLabel">提交信息</label>
         <textarea id="commit-message" class="textarea" rows="3" placeholder="例如：docs: 补充 Linux 虚拟内存四级页表说明与 Mermaid 图" data-i18n-placeholder="modal.commitMsgPlaceholder"></textarea>
         <div id="commit-open-comments-warn" class="notice-box commit-warn hidden"></div>
-        <div class="scope-row">
-          <label class="radio-label">
-            <input type="radio" name="commit-scope" value="current" checked>
-            <span data-i18n="modal.commitScopeCurrent">仅提交当前文件</span>
-          </label>
-          <label class="radio-label">
-            <input type="radio" name="commit-scope" value="all">
-            <span data-i18n="modal.commitScopeAll">提交全部改动</span>
-          </label>
+        <div id="commit-files-section" class="commit-files-section">
+          <div class="commit-files-header">
+            <span class="field-label"><span data-i18n="modal.commitFilesLabel">待提交文件</span> <span id="commit-files-count" class="commit-files-count"></span></span>
+            <div class="commit-quick-actions">
+              <button type="button" id="btn-commit-select-current" class="link-btn" data-i18n="modal.commitSelectCurrent">当前及配图</button>
+              <button type="button" id="btn-commit-select-md" class="link-btn" data-i18n="modal.commitSelectMd">仅 .md</button>
+              <button type="button" id="btn-commit-select-all" class="link-btn" data-i18n="modal.commitSelectAll">全选</button>
+            </div>
+          </div>
+          <div id="commit-file-list" class="commit-file-list"></div>
         </div>
         <div id="commit-error" class="form-error hidden"></div>
       </div>

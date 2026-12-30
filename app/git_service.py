@@ -10,6 +10,7 @@ import posixpath
 import re
 import subprocess
 import tempfile
+import urllib.parse
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,92 @@ SAFE_REF_RE = re.compile(r"^[A-Za-z0-9._/~^@+-]+$")
 SPECIAL_REFS = frozenset({"WORKING", "PREV_DISK", "EMPTY"})
 SKIP_DIRS = frozenset({".git", "node_modules", "__pycache__", ".venv", "venv"})
 COMMIT_MARKER = "__COMMIT__\x1f"
+IMAGE_ASSET_EXTS = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".ico", ".avif"})
+_FENCE_STRIP_RE = re.compile(r"(?ms)^[ \t]{0,3}(`{3,}|~{3,})[^\r\n]*\r?\n.*?^[ \t]{0,3}\1[ \t]*$")
+_MD_IMAGE_RE = re.compile(
+    r"!\[[^\]]*\]\(\s*(?:<([^>\r\n]+)>|([^\s)\r\n]+))(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^)]*\)))?\s*\)"
+)
+_HTML_IMG_RE = re.compile(
+    r"<img\b[^>]*?\bsrc\s*=\s*(?:\"([^\"]+)\"|'([^']+)'|([^\s\"'=<>`]+))",
+    re.IGNORECASE,
+)
+_EXTERNAL_URL_RE = re.compile(r"^(?:[a-z][a-z0-9+.-]*:|//|#)", re.IGNORECASE)
+
+
+def _normalize_asset_ref(raw_src: str, doc_path: str) -> str | None:
+    cleaned = raw_src.strip()
+    if not cleaned or _EXTERNAL_URL_RE.match(cleaned):
+        return None
+    path_part = cleaned.split("#", 1)[0].split("?", 1)[0]
+    if not path_part:
+        return None
+    decoded = urllib.parse.unquote(path_part).replace("\\", "/")
+    if decoded.startswith("/"):
+        stack: list[str] = []
+    else:
+        stack = [p for p in doc_path.replace("\\", "/").split("/") if p][:-1]
+    for seg in decoded.split("/"):
+        if not seg or seg == ".":
+            continue
+        if seg == "..":
+            if not stack:
+                return None
+            stack.pop()
+        else:
+            stack.append(seg)
+    resolved = "/".join(stack)
+    if not resolved or Path(resolved).suffix.lower() not in IMAGE_ASSET_EXTS:
+        return None
+    return resolved
+
+
+def extract_referenced_assets(doc_path: str, content: str) -> set[str]:
+    """Return repo-relative local image/SVG paths referenced by a Markdown document."""
+    if not doc_path or not content:
+        return set()
+    stripped = _FENCE_STRIP_RE.sub("", content)
+    assets: set[str] = set()
+    for m in _MD_IMAGE_RE.finditer(stripped):
+        raw = m.group(1) or m.group(2) or ""
+        norm = _normalize_asset_ref(raw, doc_path)
+        if norm:
+            assets.add(norm)
+    for m in _HTML_IMG_RE.finditer(stripped):
+        raw = m.group(1) or m.group(2) or m.group(3) or ""
+        norm = _normalize_asset_ref(raw, doc_path)
+        if norm:
+            assets.add(norm)
+    return assets
+
+
+def _parse_status_line(line: str) -> tuple[str, str, str] | None:
+    if len(line) < 4:
+        return None
+    code = line[:2]
+    raw_path = line[3:]
+    old_path = ""
+    if " -> " in raw_path and ("R" in code or "C" in code):
+        old_raw, raw_path = raw_path.split(" -> ", 1)
+        old_path = old_raw.strip('"').replace("\\", "/")
+    # Strip surrounding quotes if git ever emits them despite quotepath=false.
+    if raw_path.startswith('"') and raw_path.endswith('"'):
+        raw_path = raw_path[1:-1]
+    norm_path = raw_path.replace("\\", "/")
+    if code == "??":
+        status = "??"
+    elif "U" in code:
+        status = "U"
+    elif "D" in code:
+        status = "D"
+    elif "A" in code:
+        status = "A"
+    elif "R" in code:
+        status = "R"
+    elif "M" in code:
+        status = "M"
+    else:
+        status = code.strip() or "M"
+    return norm_path, status, old_path
 
 
 class BadRequestError(Exception):
@@ -214,31 +301,61 @@ class GitService:
 
         statuses: dict[str, str] = {}
         for line in proc.stdout.splitlines():
-            if len(line) < 4:
-                continue
-            code = line[:2]
-            raw_path = line[3:]
-            if " -> " in raw_path and ("R" in code or "C" in code):
-                raw_path = raw_path.split(" -> ", 1)[1]
-            # Strip surrounding quotes if git ever emits them despite quotepath=false.
-            if raw_path.startswith('"') and raw_path.endswith('"'):
-                raw_path = raw_path[1:-1]
-            norm_path = raw_path.replace("\\", "/")
-            if code == "??":
-                statuses[norm_path] = "??"
-            elif "U" in code:
-                statuses[norm_path] = "U"
-            elif "D" in code:
-                statuses[norm_path] = "D"
-            elif "A" in code:
-                statuses[norm_path] = "A"
-            elif "R" in code:
-                statuses[norm_path] = "R"
-            elif "M" in code:
-                statuses[norm_path] = "M"
-            else:
-                statuses[norm_path] = code.strip() or "M"
+            parsed = _parse_status_line(line)
+            if parsed is not None:
+                norm_path, status, _ = parsed
+                statuses[norm_path] = status
         return statuses
+
+    def get_working_status(self, current_path: str = "") -> dict[str, Any]:
+        """Return all uncommitted repo files (including non-Markdown) with asset links."""
+        if not self.is_git_repo():
+            return {"isGitRepo": False, "currentPath": "", "items": []}
+
+        norm_current = ""
+        linked_assets: set[str] = set()
+        if current_path:
+            try:
+                target, norm_current = resolve_safe_path(self.root_dir, current_path)
+                if norm_current.lower().endswith(".md") and target.exists() and target.is_file():
+                    linked_assets = extract_referenced_assets(
+                        norm_current, target.read_text(encoding="utf-8", errors="replace")
+                    )
+            except BadRequestError:
+                norm_current = ""
+
+        proc = self._run_git(["status", "--porcelain=v1", "-uall"])
+        if proc.returncode != 0:
+            return {"isGitRepo": True, "currentPath": norm_current, "items": []}
+
+        items: list[dict[str, Any]] = []
+        for line in proc.stdout.splitlines():
+            parsed = _parse_status_line(line)
+            if parsed is None:
+                continue
+            norm_path, status, old_path = parsed
+            ext = Path(norm_path).suffix.lower()
+            items.append(
+                {
+                    "path": norm_path,
+                    "oldPath": old_path,
+                    "status": status,
+                    "isMarkdown": ext == ".md",
+                    "isAsset": ext in IMAGE_ASSET_EXTS,
+                    "isCurrent": bool(norm_current and norm_path == norm_current),
+                    "linkedToCurrent": bool(norm_path in linked_assets),
+                }
+            )
+
+        items.sort(
+            key=lambda x: (
+                not x["isCurrent"],
+                not x["linkedToCurrent"],
+                not x["isMarkdown"],
+                x["path"].lower(),
+            )
+        )
+        return {"isGitRepo": True, "currentPath": norm_current, "items": items}
 
     def iter_markdown_paths(self) -> list[str]:
         """Return sorted POSIX relative paths of all non-hidden .md files."""
@@ -655,7 +772,7 @@ class GitService:
             for p in paths:
                 _, norm_rel = resolve_safe_path(self.root_dir, p)
                 safe_paths.append(norm_rel)
-            add_proc = self._run_git(["add", "--", *safe_paths])
+            add_proc = self._run_git(["add", "-A", "--", *safe_paths])
         else:
             add_proc = self._run_git(["add", "-A"])
 

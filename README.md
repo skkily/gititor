@@ -102,7 +102,7 @@ Open the URL printed in the terminal (default: `http://127.0.0.1:8765`).
 2. **Launch Gititor**: Run `python3 server.py --dir /path/to/notes`.
 3. **Iterate with AI externally**: Ask your AI tool to expand sections, add comparison tables, and draw Mermaid diagrams directly into the `.md` files.
 4. **Review live diffs in the browser**: Inspect `HEAD → WORKING` changes block-by-block with the 38px overview bar, or choose **Latest External Update** in **Git History** for `PREV_DISK → WORKING`.
-5. **Refine and commit**: Switch to **Edit** to tweak wording and press `Ctrl+S`, then click **Commit** to save a milestone before diving deeper.
+5. **Refine and commit**: Switch to **Edit** to tweak wording and press `Ctrl+S`, then click **Commit** to review all changed files (including non-Markdown files and linked local images/SVGs) and choose exactly what to commit.
 
 ---
 
