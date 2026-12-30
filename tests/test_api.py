@@ -298,6 +298,9 @@ class TestWorkbenchAPI(unittest.TestCase):
         self.assertEqual([item["path"] for item in tree["items"]], ["notes", self.zh_name])
         children = tree["items"][0]["children"][0]["children"]
         self.assertEqual([item["path"] for item in children], ["notes/sub/new.md"])
+        file_mtime = children[0]["mtime"]
+        self.assertGreater(file_mtime, 0)
+        self.assertEqual(tree["items"][0]["mtime"], file_mtime)
 
     def test_file_read_write_conflict_and_force(self) -> None:
         qpath = urllib.parse.quote(self.zh_name)

@@ -522,6 +522,27 @@ html, body {
   flex-shrink: 0;
 }
 
+.panel-sort-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.panel-sort-label {
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.panel-sort-select {
+  flex: 1;
+  height: 26px;
+  font-size: 12px;
+}
+
 /* File Tree */
 .file-tree {
   flex: 1;

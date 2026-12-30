@@ -396,11 +396,13 @@ class GitService:
                     children = build_dir(entry)
                     if children:
                         rel_path = entry.relative_to(self.root_dir).as_posix()
+                        dir_mtime = max((c.get("mtime", 0.0) for c in children), default=0.0)
                         dirs.append(
                             {
                                 "name": name,
                                 "path": rel_path,
                                 "type": "dir",
+                                "mtime": dir_mtime,
                                 "children": children,
                             }
                         )

@@ -99,6 +99,15 @@
             <input id="file-search" type="search" class="input-sm" placeholder="筛选 .md 文件…" data-i18n-placeholder="files.searchPlaceholder">
             <button id="btn-new-file" class="btn btn-sm btn-secondary" title="新建 Markdown 文件" data-i18n="files.new" data-i18n-title="files.newTitle">+ 新建</button>
           </div>
+          <div class="panel-sort-bar">
+            <label for="file-sort" class="panel-sort-label" data-i18n="files.sortLabel">排序</label>
+            <select id="file-sort" class="input-sm panel-sort-select" aria-label="文档排序" data-i18n-aria="files.sortAria">
+              <option value="mtime-desc" data-i18n="files.sortMtimeDesc">最近修改</option>
+              <option value="mtime-asc" data-i18n="files.sortMtimeAsc">最早修改</option>
+              <option value="name-asc" data-i18n="files.sortNameAsc">名称 A → Z</option>
+              <option value="name-desc" data-i18n="files.sortNameDesc">名称 Z → A</option>
+            </select>
+          </div>
           <div id="file-tree" class="file-tree"></div>
         </section>
 

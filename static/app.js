@@ -4,6 +4,18 @@ import { Review } from "/review.js";
 import { DiffViewController } from "/diff_view.js";
 import { applyDomTranslations, detectInitialLang, getLang, setLang, t } from "/i18n.js";
 
+const FILE_SORT_MODES = ["mtime-desc", "mtime-asc", "name-asc", "name-desc"];
+
+function loadInitialFileSort() {
+  try {
+    const saved = localStorage.getItem("gititor_file_sort");
+    if (FILE_SORT_MODES.includes(saved)) return saved;
+  } catch {
+    // Ignore storage errors.
+  }
+  return "mtime-desc";
+}
+
 const state = {
   repoInfo: null,
   tree: [],
@@ -22,6 +34,7 @@ const state = {
   onlyChanges: false,
   codeFormat: "side-by-side",
   theme: localStorage.getItem("md_git_theme") || "light",
+  fileSort: loadInitialFileSort(),
   vditor: null,
   vditorReady: false,
   vditorInitPromise: null,
@@ -95,6 +108,7 @@ function cacheElements() {
     "panel-files",
     "panel-git",
     "file-search",
+    "file-sort",
     "btn-new-file",
     "file-tree",
     "non-git-notice",
@@ -424,6 +438,28 @@ function flattenFiles(items, out = []) {
   return out;
 }
 
+function sortTreeNodes(nodes, mode) {
+  const cmp = (a, b) => {
+    const nameCmp = (a.name || "").localeCompare(b.name || "", undefined, {
+      numeric: true,
+      sensitivity: "base",
+    });
+    if (mode === "mtime-desc") return (b.mtime || 0) - (a.mtime || 0) || nameCmp;
+    if (mode === "mtime-asc") return (a.mtime || 0) - (b.mtime || 0) || nameCmp;
+    if (mode === "name-desc") return -nameCmp;
+    return nameCmp;
+  };
+  const dirs = [];
+  const files = [];
+  for (const node of nodes || []) {
+    if (node.type === "dir") dirs.push(node);
+    else files.push(node);
+  }
+  dirs.sort(cmp);
+  files.sort(cmp);
+  return [...dirs, ...files];
+}
+
 function renderTree() {
   const filter = el["file-search"].value.trim().toLowerCase();
   const collapsed = filter ? state.searchCollapsedDirs : state.collapsedDirs;
@@ -436,7 +472,7 @@ function renderTree() {
   };
 
   const renderNodes = (nodes, container) => {
-    for (const node of nodes) {
+    for (const node of sortTreeNodes(nodes, state.fileSort)) {
       if (!matchesFilter(node)) continue;
       if (node.type === "dir") {
         const isCollapsed = collapsed.has(node.path);
@@ -1100,6 +1136,17 @@ function bindEvents() {
     renderTree();
   });
 
+  el["file-sort"].addEventListener("change", () => {
+    const mode = el["file-sort"].value;
+    state.fileSort = FILE_SORT_MODES.includes(mode) ? mode : "mtime-desc";
+    try {
+      localStorage.setItem("gititor_file_sort", state.fileSort);
+    } catch {
+      // Ignore storage errors.
+    }
+    renderTree();
+  });
+
   el["btn-lang"].addEventListener("click", () => {
     switchLanguage();
   });
@@ -1422,6 +1469,7 @@ async function bootstrap() {
   setLang(detectInitialLang());
   state.diffCtrl = new DiffViewController(new Review(apiFetch, toast));
   applyTheme(state.theme);
+  el["file-sort"].value = state.fileSort;
   syncVisualLayoutUI();
   bindEvents();
 
