@@ -121,21 +121,24 @@ python3 server.py --dir /path/to/your/notes --port 8765
 
 | 请求 | 用途 |
 | --- | --- |
-| `GET /api/comments?status=open&path=notes.md` | 返回 `{"comments":[...]}`。两个筛选条件均可省略，路径需 URL 编码。 |
-| `GET /api/comments/{id}` | 读取单条批注、原始位置、原文、处理回复和版本。 |
-| `POST /api/comments` | 发送 `{"path":"notes.md","line":3,"text":"请解释这个结论"}`。默认 `ref` 为 `WORKING`，可传入对比版本和文件 `sha256`。 |
-| `PATCH /api/comments/{id}` | 可更新 `text`、`reply`、`status` 中的任意项。状态为 `open` 或 `done`，建议带上最近读取的 `version`。 |
+| `GET /api/comments?status=open&path=notes.md` | 返回 `{"comments":[...]}`。可选筛选：`path`、`status`（`open`/`done`）、`awaiting`（`ai`/`user`/`none`）、`existingOnly=1`（过滤已删除/重命名文件的批注）。 |
+| `GET /api/comments/{id}` | 读取单条批注、固定锚点（`ref`、`commitSha`、`line`、`endLine`）、实时状态（`currentLine`、`currentEndLine`、`anchorStatus`、`fileExists`、`targetSide`、`awaiting`）、多轮 `messages` 线程与 `version`。 |
+| `POST /api/comments` | 发送 `{"path":"notes.md","line":3,"endLine":5,"text":"请解释这个结论"}`。默认 `ref` 为 `WORKING`（传入 `HEAD` 等浮动引用时后端会自动固定为 commit SHA），可选传 `author`（`user`/`ai`）、`selectedText` 和 `sha256`。 |
+| `POST /api/comments/{id}/messages` | 追加多轮消息：`{"author":"ai","text":"已补充依据并检查图示","status":"done","version":1}`（或 `author:"user"`、`status:"open"` 追加追问）。会同步更新 `reply`、`messages`、`awaiting` 与 `resolvedSha256`/`resolvedCommit`。 |
+| `PATCH /api/comments/{id}` | 可更新 `text`、`reply`、`status`（`open`/`done`）、`resolvedSha256`、`resolvedCommit`。建议带上最近读取的 `version`。 |
+| `DELETE /api/comments/{id}` | 删除单条批注（例如清理已删/改名文档的旧批注）。 |
+| `DELETE /api/comments?status=done&path=notes.md` | 批量清理已完成批注（必须带 `status=done`，`path` 可选）。 |
 
-举例，先查询待处理批注，核实并完成修改后，再用返回的 ID 和版本回复。
+举例，先查询当前文件存在且等待 AI 处理的待处理批注，核实并完成修改后，通过 `/messages` 追加回复并标记完成：
 
 ```bash
 base=http://127.0.0.1:8765
-curl -sS "$base/api/comments?status=open"
-curl -sS -X PATCH "$base/api/comments/<id>" -H 'Content-Type: application/json' \
-  -d '{"version":1,"reply":"已补充依据并检查图示","status":"done"}'
+curl -sS "$base/api/comments?status=open&awaiting=ai&existingOnly=1"
+curl -sS -X POST "$base/api/comments/<id>/messages" -H 'Content-Type: application/json' \
+  -d '{"author":"ai","version":1,"text":"已补充依据并检查图示","status":"done"}'
 ```
 
-网页创建的批注在 `selectedText` 中保存选中的可见文字，`quote` 保留起始行完整的 Markdown 源码。旧批注或只指定行号的 API 批注中，`selectedText` 为空。原始 `line` 和 `sha256` 保持不变。修改文档前，先用 `GET /api/file?path=notes.md&ref=WORKING` 核对当前内容。版本变化后需根据 `quote`、`previousLine` 和 `nextLine` 再确认位置。页面会尝试重新定位，无法唯一定位时保留原文并提示。若创建或更新返回 HTTP 409，请重新读取再操作。页面会通过 SSE 自动接收批注变更。
+网页创建的批注在 `selectedText` 中保存选中的可见文字，`quote` 保留起始行完整的 Markdown 源码，并用 `line`–`endLine` 记录选区起止行号。旧批注或只指定行号的 API 批注中，`selectedText` 为空、`endLine` 默认等于 `line`。在 `HEAD` 等历史版本上创建的批注会自动固定为当时的不可变 commit SHA，避免后续提交导致引用漂移。每次 `GET /api/comments` 还会基于当前工作区实时计算 `currentLine`、`currentEndLine`、`anchorStatus`（`exact` / `relocated` / `changed` / `file_missing`）、`fileExists`、`workingSha256`、`targetSide`（`working` / `historical`）和 `awaiting`（`ai` / `user` / `none`）。修改文档前先用 `GET /api/file?path=notes.md&ref=WORKING` 核对当前内容；若返回 HTTP 409，请重新读取后再操作。页面会通过 SSE 自动接收批注变更。
 
 ---
 

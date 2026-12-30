@@ -184,7 +184,17 @@ def make_handler_class(ctx: AppContext) -> type[BaseHTTPRequestHandler]:
                     return
 
                 if path == "/api/comments":
-                    self._send_json({"comments": ctx.comments.list(qparam("path"), qparam("status"))})
+                    existing_only = qparam("existingOnly").lower() in ("1", "true", "yes")
+                    self._send_json(
+                        {
+                            "comments": ctx.comments.list(
+                                qparam("path"),
+                                qparam("status"),
+                                existing_only=existing_only,
+                                awaiting=qparam("awaiting"),
+                            )
+                        }
+                    )
                     return
 
                 if path.startswith("/api/comments/"):
@@ -330,13 +340,18 @@ def make_handler_class(ctx: AppContext) -> type[BaseHTTPRequestHandler]:
             except Exception as exc:
                 self._send_error_json(f"服务器内部错误: {exc}", HTTPStatus.INTERNAL_SERVER_ERROR)
 
-        def _write_comment(self, cid: str | None = None) -> None:
+        def _write_comment(self, cid: str | None = None, *, is_message: bool = False) -> None:
             try:
                 body = self._read_json_body()
                 if self.headers.get_content_type() != "application/json":
                     self._send_error_json("Expected application/json", HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
                     return
-                item = ctx.comments.create(body) if cid is None else ctx.comments.update(cid, body)
+                if is_message and cid is not None:
+                    item = ctx.comments.add_message(cid, body)
+                elif cid is None:
+                    item = ctx.comments.create(body)
+                else:
+                    item = ctx.comments.update(cid, body)
                 if item is None:
                     self._send_error_json("批注不存在", HTTPStatus.NOT_FOUND)
                     return
@@ -351,6 +366,44 @@ def make_handler_class(ctx: AppContext) -> type[BaseHTTPRequestHandler]:
             except Exception as exc:
                 self._send_error_json(str(exc), HTTPStatus.INTERNAL_SERVER_ERROR)
 
+        def do_DELETE(self) -> None:
+            parsed = urllib.parse.urlsplit(self.path)
+            path = parsed.path
+            params = urllib.parse.parse_qs(parsed.query)
+            try:
+                if path == "/api/comments":
+                    status = params.get("status", [""])[0]
+                    if status != "done":
+                        self._send_error_json("仅支持批量清理 status=done 的批注", HTTPStatus.BAD_REQUEST)
+                        return
+                    rel_path = params.get("path", [""])[0]
+                    result = ctx.comments.clear_done(rel_path)
+                    for affected in result["paths"]:
+                        ctx.watcher.notify_comments(affected)
+                    self._send_json(result)
+                    return
+
+                if path.startswith("/api/comments/"):
+                    cid = path.removeprefix("/api/comments/")
+                    if not cid or "/" in cid:
+                        self._send_error_json("未知 API 路径", HTTPStatus.NOT_FOUND)
+                        return
+                    result = ctx.comments.delete(cid)
+                    if result is None:
+                        self._send_error_json("批注不存在", HTTPStatus.NOT_FOUND)
+                        return
+                    ctx.watcher.notify_comments(result["path"])
+                    self._send_json(result)
+                    return
+
+                self._send_error_json(f"未知 API 路径: {path}", HTTPStatus.NOT_FOUND)
+            except (BadRequestError, GitError) as exc:
+                self._send_error_json(str(exc), HTTPStatus.BAD_REQUEST)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                self.close_connection = True
+            except Exception as exc:
+                self._send_error_json(f"服务器内部错误: {exc}", HTTPStatus.INTERNAL_SERVER_ERROR)
+
         def do_PATCH(self) -> None:
             path = urllib.parse.urlsplit(self.path).path
             if path.startswith("/api/comments/"):
@@ -364,6 +417,14 @@ def make_handler_class(ctx: AppContext) -> type[BaseHTTPRequestHandler]:
             try:
                 if path == "/api/comments":
                     self._write_comment()
+                    return
+
+                if path.startswith("/api/comments/") and path.endswith("/messages"):
+                    parts = path.split("/")
+                    if len(parts) == 5 and parts[3]:
+                        self._write_comment(parts[3], is_message=True)
+                        return
+                    self._send_error_json("未知 API 路径", HTTPStatus.NOT_FOUND)
                     return
 
                 if path == "/api/file/new":

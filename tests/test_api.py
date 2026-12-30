@@ -145,10 +145,132 @@ class TestWorkbenchAPI(unittest.TestCase):
         sha = self._req(f"/api/file?path={path}")[1]["sha256"]
         (self.repo / self.zh_name).write_text("# 另一个标题", encoding="utf-8")
         self.assertEqual(self._req(base, "POST", body | {"sha256": sha})[0], 409)
+        head_sha = self._req("/api/info")[1]["headSha"]
         code, item, _ = self._req(base, "POST", body | {"ref": "HEAD", "sha256": sha})
-        self.assertEqual((code, item["ref"], item["quote"]), (201, "HEAD", "# 大纲"))
+        self.assertEqual(
+            (code, item["ref"], item["commitSha"], item["targetSide"], item["quote"]),
+            (201, head_sha, head_sha, "historical", "# 大纲"),
+        )
         for invalid in ({"line": 5}, {"status": "closed"}, {"reply": 42}, {"text": ""}):
             self.assertEqual(self._req(base + "/" + item["id"], "PATCH", invalid)[0], 400)
+
+    def test_review_pinned_ref_live_relocation_and_commits(self):
+        path = urllib.parse.quote(self.zh_name)
+        base = "/api/comments"
+        orig_head = self._req("/api/info")[1]["headSha"]
+
+        # Create one comment on HEAD (should pin to orig_head) and one multi-line on WORKING.
+        code, head_item, _ = self._req(
+            base, "POST", {"path": self.zh_name, "ref": "HEAD", "line": 1, "endLine": 3, "text": "旧版意见"}
+        )
+        self.assertEqual(code, 201)
+        self.assertEqual((head_item["ref"], head_item["commitSha"], head_item["endLine"]), (orig_head, orig_head, 3))
+        self.assertEqual((head_item["targetSide"], head_item["anchorStatus"]), ("historical", "exact"))
+
+        code, work_item, _ = self._req(
+            base, "POST", {"path": self.zh_name, "ref": "WORKING", "line": 9, "endLine": 11, "text": "核对表格"}
+        )
+        self.assertEqual(code, 201)
+        self.assertEqual((work_item["targetSide"], work_item["anchorStatus"], work_item["currentLine"], work_item["currentEndLine"]), ("working", "exact", 9, 11))
+
+        # Validation: endLine < line and endLine > len(lines) rejected.
+        self.assertEqual(self._req(base, "POST", {"path": self.zh_name, "line": 11, "endLine": 10, "text": "bad"})[0], 400)
+        self.assertEqual(self._req(base, "POST", {"path": self.zh_name, "line": 11, "endLine": 12, "text": "bad"})[0], 400)
+
+        # Shift lines down and modify line 1's heading, then commit.
+        doc = self.repo / self.zh_name
+        updated = "前置说明。\n\n" + doc.read_text(encoding="utf-8").replace("# 大纲", "# 新大纲")
+        doc.write_text(updated, encoding="utf-8")
+        commit_res = self._req("/api/git/commit", "POST", {"message": "docs: shift", "paths": [self.zh_name]})[1]
+        self.assertNotEqual(commit_res["shortSha"], orig_head[:7])
+
+        # HEAD comment stays pinned to orig_head and reports anchorStatus=changed.
+        h_after = self._req(f"{base}/{head_item['id']}")[1]
+        self.assertEqual(h_after["ref"], orig_head)
+        self.assertEqual((h_after["anchorStatus"], h_after["currentLine"], h_after["fileExists"]), ("changed", None, True))
+
+        # WORKING comment relocates cleanly by +2 lines.
+        w_after = self._req(f"{base}/{work_item['id']}")[1]
+        self.assertEqual((w_after["anchorStatus"], w_after["currentLine"], w_after["currentEndLine"]), ("relocated", 11, 13))
+
+        # Create a comment on a temporary file, then delete the file -> file_missing filtered by existingOnly=1.
+        tmp_name = "ephemeral.md"
+        (self.repo / tmp_name).write_text("# Temp\n", encoding="utf-8")
+        ghost = self._req(base, "POST", {"path": tmp_name, "line": 1, "text": "待删"})[1]
+        (self.repo / tmp_name).unlink()
+        g_after = self._req(f"{base}/{ghost['id']}")[1]
+        self.assertEqual((g_after["fileExists"], g_after["anchorStatus"], g_after["currentLine"]), (False, "file_missing", None))
+        existing_ids = [c["id"] for c in self._req(f"{base}?status=open&existingOnly=1")[1]["comments"]]
+        self.assertNotIn(ghost["id"], existing_ids)
+        self.assertIn(work_item["id"], existing_ids)
+
+    def test_review_multi_round_messages_and_delete(self):
+        base = "/api/comments"
+        item = self._req(base, "POST", {"path": self.zh_name, "line": 1, "text": "第一轮提问"})[1]
+        self.assertEqual(item["awaiting"], "ai")
+        self.assertEqual(len(item["messages"]), 1)
+        self.assertEqual(item["messages"][0]["author"], "user")
+
+        # Invalid author / bad payload rejected.
+        self.assertEqual(self._req(f"{base}/{item['id']}/messages", "POST", {"author": "bot", "text": "hi"})[0], 400)
+        self.assertEqual(self._req(f"{base}/{item['id']}/messages", "POST", {"author": "ai", "text": "   "})[0], 400)
+
+        # Round 1: AI replies and marks done.
+        code, r1, _ = self._req(
+            f"{base}/{item['id']}/messages",
+            "POST",
+            {"author": "ai", "text": "已补充说明", "status": "done", "version": item["version"]},
+        )
+        self.assertEqual(code, 200)
+        self.assertEqual((r1["status"], r1["awaiting"], r1["reply"], r1["version"]), ("done", "none", "已补充说明", 2))
+        self.assertTrue(r1["resolvedSha256"])
+        self.assertTrue(r1["resolvedCommit"])
+        self.assertEqual(len(r1["messages"]), 2)
+
+        # Stale version conflict returns 409.
+        self.assertEqual(
+            self._req(
+                f"{base}/{item['id']}/messages",
+                "POST",
+                {"author": "user", "text": "冲突追问", "version": item["version"]},
+            )[0],
+            409,
+        )
+
+        # Round 2: user follows up and reopens -> awaiting switches back to ai, resolved cleared.
+        code, r2, _ = self._req(
+            f"{base}/{item['id']}/messages",
+            "POST",
+            {"author": "user", "text": "请再补充边界条件", "status": "open", "version": r1["version"]},
+        )
+        self.assertEqual(code, 200)
+        self.assertEqual((r2["status"], r2["awaiting"], r2["resolvedSha256"], r2["resolvedCommit"]), ("open", "ai", "", ""))
+        self.assertEqual([m["author"] for m in r2["messages"]], ["user", "ai", "user"])
+        self.assertIn(item["id"], [c["id"] for c in self._req(f"{base}?status=open&awaiting=ai")[1]["comments"]])
+
+        # Round 2 AI reply while keeping open -> awaiting=user.
+        r2_ai = self._req(
+            f"{base}/{item['id']}/messages",
+            "POST",
+            {"author": "ai", "text": "边界条件已更新", "version": r2["version"]},
+        )[1]
+        self.assertEqual((r2_ai["status"], r2_ai["awaiting"]), ("open", "user"))
+        self.assertEqual([c["id"] for c in self._req(f"{base}?awaiting=user")[1]["comments"]], [item["id"]])
+
+        # Clear-done refuses status=open.
+        self.assertEqual(self._req(f"{base}?status=open", "DELETE")[0], 400)
+
+        # Create a second done comment and clear only done comments.
+        done_item = self._req(base, "POST", {"path": self.zh_name, "line": 1, "text": "已完成项"})[1]
+        self._req(f"{base}/{done_item['id']}", "PATCH", {"status": "done"})
+        del_res = self._req(f"{base}?status=done&path={urllib.parse.quote(self.zh_name)}", "DELETE")[1]
+        self.assertEqual(del_res["deletedCount"], 1)
+        self.assertIsNone(self._req(f"{base}/{done_item['id']}")[1].get("id"))
+        self.assertEqual(self._req(f"{base}/{item['id']}")[0], 200)
+
+        # Single delete.
+        self.assertEqual(self._req(f"{base}/{item['id']}", "DELETE")[0], 200)
+        self.assertEqual(self._req(f"{base}/{item['id']}", "DELETE")[0], 404)
 
     def test_info_and_tree(self) -> None:
         code, info, _ = self._req("/api/info")

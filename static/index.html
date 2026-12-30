@@ -199,7 +199,13 @@
               <div id="review-comments">
                 <p class="review-hint" data-i18n="review.hint"></p>
                 <details open><summary data-i18n="review.open">待处理</summary><div id="comments-open"></div></details>
-                <details><summary data-i18n="review.done">已完成</summary><div id="comments-done"></div></details>
+                <details>
+                  <summary data-i18n="review.done">已完成</summary>
+                  <div id="done-actions" class="review-done-actions hidden">
+                    <button type="button" id="clear-done-comments" class="link-btn" data-i18n="review.clearDone">清理已完成</button>
+                  </div>
+                  <div id="comments-done"></div>
+                </details>
               </div>
             </aside>
           </div>
@@ -215,9 +221,10 @@
         <button type="button" class="icon-btn" id="comment-close" data-i18n-aria="action.close">&times;</button>
       </div>
       <div class="modal-body">
-        <div class="comment-location"><span id="comment-ref"></span> · <span data-i18n="review.line">行号</span> <span id="comment-line"></span></div>
+        <div class="comment-location"><span id="comment-ref"></span> · <span data-i18n="review.line">行号</span> <span id="comment-line"></span><span id="comment-end-line" class="hidden"></span></div>
+        <div id="comment-ref-note" class="comment-ref-note hidden"></div>
         <pre id="comment-quote"></pre>
-        <label class="field-label" for="comment-text" data-i18n="review.comments">批注</label>
+        <label id="comment-text-label" class="field-label" for="comment-text" data-i18n="review.comments">批注</label>
         <textarea id="comment-text" class="textarea" rows="4" maxlength="16000" required autofocus></textarea>
         <label id="reply-label" class="field-label" for="comment-reply" data-i18n="review.reply">处理回复</label>
         <textarea id="comment-reply" class="textarea" rows="2" maxlength="16000"></textarea>
@@ -249,6 +256,7 @@
       <div class="modal-body">
         <label class="field-label" for="commit-message" data-i18n="modal.commitMsgLabel">提交信息</label>
         <textarea id="commit-message" class="textarea" rows="3" placeholder="例如：docs: 补充 Linux 虚拟内存四级页表说明与 Mermaid 图" data-i18n-placeholder="modal.commitMsgPlaceholder"></textarea>
+        <div id="commit-open-comments-warn" class="notice-box commit-warn hidden"></div>
         <div class="scope-row">
           <label class="radio-label">
             <input type="radio" name="commit-scope" value="current" checked>

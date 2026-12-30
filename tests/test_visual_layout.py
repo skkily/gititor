@@ -183,14 +183,59 @@ class TestVisualLayout(unittest.TestCase):
         page.click("#new-comment")
         self.assertEqual(page.text_content("#comment-quote"), selected)
         self.assertEqual(page.inner_text("#comment-line"), "4")
+        self.assertEqual(page.text_content("#comment-end-line"), "–6")
         page.fill("#comment-text", "解释这两处")
         page.click("#comment-save")
         page.wait_for_selector("#comment-count")
         page.reload(wait_until="domcontentloaded")
         page.click("#toggle-comments")
         self.assertEqual(page.text_content("#comments-open blockquote"), selected)
+        self.assertIn("L4–L6", page.inner_text("#comments-open .review-card > button"))
         item = page.request.get(self.url + "/api/comments").json()["comments"][0]
-        self.assertEqual((item["selectedText"], item["quote"]), (selected, "第二行有**重点**。"))
+        self.assertEqual((item["selectedText"], item["quote"], item["endLine"]), (selected, "第二行有**重点**。", 6))
+
+    def test_multi_round_followup_base_fallback_and_commit_warning(self):
+        page = self.page
+        page.set_default_timeout(7000)
+        self.select_text(page.locator(".diff-unchanged p").first, 0, 7)
+        page.click("#new-comment")
+        page.fill("#comment-text", "First round question")
+        page.click("#comment-save")
+        page.wait_for_selector("#comment-count")
+        item = page.request.get(self.url + "/api/comments").json()["comments"][0]
+
+        # AI replies and marks done via /messages.
+        resp = page.request.post(
+            f"{self.url}/api/comments/{item['id']}/messages",
+            data={"author": "ai", "text": "Round 1 reply", "status": "done", "version": item["version"]},
+        )
+        self.assertTrue(resp.ok)
+        page.click("#toggle-comments")
+        page.locator("#review-comments summary").last.click()
+        page.wait_for_selector("#done-actions:not(.hidden)")
+        self.assertEqual(page.inner_text("#comments-done .review-reply"), "Round 1 reply")
+
+        # Follow up reopens with full thread.
+        page.locator("#comments-done .review-actions button", has_text="Follow up").click()
+        page.fill("#comment-text", "Second round follow-up")
+        page.click("#comment-save")
+        page.wait_for_selector("#comments-open .review-thread")
+        self.assertIn("Second round follow-up", page.inner_text("#comments-open .review-thread"))
+
+        # Edit commented line on disk -> falls back to Base side (still clickable!).
+        original = self.note.read_text(encoding="utf-8")
+        self.note.write_text(original.replace("A regular", "A revised"), encoding="utf-8")
+        page.reload(wait_until="domcontentloaded")
+        page.click("#toggle-comments")
+        page.wait_for_selector("#comments-open .review-card")
+        jump_btn = page.locator("#comments-open .review-card > button")
+        self.assertFalse(jump_btn.is_disabled())
+        self.assertIn("Located on Base side", page.inner_text("#comments-open .review-card"))
+
+        # Commit modal warns about open comments without blocking.
+        page.click("#btn-commit")
+        page.wait_for_selector("#commit-open-comments-warn:not(.hidden)")
+        self.assertIn("1 open comment", page.inner_text("#commit-open-comments-warn"))
 
     def test_review_flow(self):
         page = self.page

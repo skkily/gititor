@@ -86,6 +86,7 @@ function cacheElements() {
     "btn-code-line",
     "modal-commit",
     "commit-message",
+    "commit-open-comments-warn",
     "commit-error",
     "btn-confirm-commit",
     "modal-new-file",
@@ -1064,14 +1065,34 @@ function bindEvents() {
     btn.addEventListener("click", () => closeModal(btn.dataset.close));
   });
 
-  el["btn-commit"].addEventListener("click", () => {
+  el["btn-commit"].addEventListener("click", async () => {
     el["commit-error"].classList.add("hidden");
+    el["commit-open-comments-warn"].classList.add("hidden");
     el["commit-message"].value = state.currentPath
       ? t("modal.commitDefaultMsg", { path: state.currentPath })
       : "";
     openModal("modal-commit");
     el["commit-message"].focus();
     el["commit-message"].select();
+    if (state.currentPath) {
+      const targetPath = state.currentPath;
+      let openCount = 0;
+      const review = state.diffCtrl && state.diffCtrl.review;
+      if (review && review.path === targetPath && Array.isArray(review.items)) {
+        openCount = review.items.filter((c) => c.status === "open").length;
+      } else {
+        try {
+          const data = await apiFetch(`/api/comments?path=${encodeURIComponent(targetPath)}&status=open`);
+          openCount = (data.comments || []).length;
+        } catch {
+          openCount = 0;
+        }
+      }
+      if (state.currentPath === targetPath && openCount > 0) {
+        el["commit-open-comments-warn"].textContent = t("modal.commitOpenComments", { n: openCount });
+        el["commit-open-comments-warn"].classList.remove("hidden");
+      }
+    }
   });
 
   el["btn-confirm-commit"].addEventListener("click", async () => {

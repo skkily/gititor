@@ -121,21 +121,24 @@ An external AI tool can use the existing server port. Gititor does not send docu
 
 | Request | Usage |
 | --- | --- |
-| `GET /api/comments?status=open&path=notes.md` | Returns `{"comments":[...]}`. Both filters are optional. URL-encode the path. |
-| `GET /api/comments/{id}` | Read the comment, source anchor, reply and version. |
-| `POST /api/comments` | Send `{"path":"notes.md","line":3,"text":"Explain the reasoning"}`. Optionally pass `ref` (default `WORKING`) and the document's `sha256`. |
-| `PATCH /api/comments/{id}` | Update any of `text`, `reply` and `status` (`open` or `done`). Include the latest `version` to detect concurrent updates. |
+| `GET /api/comments?status=open&path=notes.md` | Returns `{"comments":[...]}`. Optional filters: `path`, `status` (`open`/`done`), `awaiting` (`ai`/`user`/`none`), `existingOnly=1` (skip deleted/renamed files). |
+| `GET /api/comments/{id}` | Read the comment, pinned anchor (`ref`, `commitSha`, `line`, `endLine`), live status (`currentLine`, `currentEndLine`, `anchorStatus`, `fileExists`, `targetSide`, `awaiting`), `messages` thread, and `version`. |
+| `POST /api/comments` | Send `{"path":"notes.md","line":3,"endLine":5,"text":"Explain the reasoning"}`. Optionally pass `ref` (default `WORKING`; symbolic refs like `HEAD` are pinned to commit SHA), `author` (`user`/`ai`), `selectedText`, and `sha256`. |
+| `POST /api/comments/{id}/messages` | Append a multi-round message: `{"author":"ai","text":"Added evidence","status":"done","version":1}` (or `author:"user"`, `status:"open"` for follow-ups). Updates `reply`, `messages`, `awaiting`, and `resolvedSha256`/`resolvedCommit`. |
+| `PATCH /api/comments/{id}` | Update any of `text`, `reply`, `status` (`open` or `done`), `resolvedSha256`, `resolvedCommit`. Include the latest `version` to detect concurrent updates. |
+| `DELETE /api/comments/{id}` | Delete a single comment (useful for stale comments after file deletion or rename). |
+| `DELETE /api/comments?status=done&path=notes.md` | Clear completed comments (`status=done` is required; `path` is optional). |
 
-Fetch open comments first. After making and verifying an edit, use the returned ID and version to reply.
+Fetch open comments awaiting AI first. After making and verifying an edit, reply via `/messages` with the returned ID and version:
 
 ```bash
 base=http://127.0.0.1:8765
-curl -sS "$base/api/comments?status=open"
-curl -sS -X PATCH "$base/api/comments/<id>" -H 'Content-Type: application/json' \
-  -d '{"version":1,"reply":"Added evidence and checked the diagram","status":"done"}'
+curl -sS "$base/api/comments?status=open&awaiting=ai&existingOnly=1"
+curl -sS -X POST "$base/api/comments/<id>/messages" -H 'Content-Type: application/json' \
+  -d '{"author":"ai","version":1,"text":"Added evidence and checked the diagram","status":"done"}'
 ```
 
-Browser comments store the visible selection in `selectedText` and the full first Markdown source line in `quote`. For older comments and API comments with only a line number, `selectedText` is empty. The original `line` and `sha256` stay fixed. Read the current document with `GET /api/file?path=notes.md&ref=WORKING` before editing. When revisions differ, verify the position using `quote`, `previousLine` and `nextLine`. The UI relocates unambiguous matches and flags uncertain ones. On HTTP 409, read the latest version before retrying. Server-sent events keep browser comments up to date.
+Browser comments store the visible selection in `selectedText`, the full first Markdown source line in `quote`, and the selection range in `line`–`endLine`. For older comments and API comments with only a line number, `selectedText` is empty and `endLine` defaults to `line`. Historical refs such as `HEAD` are resolved and pinned to an immutable commit SHA so later commits never shift them. Each `GET /api/comments` response also computes `currentLine`, `currentEndLine`, `anchorStatus` (`exact` / `relocated` / `changed` / `file_missing`), `fileExists`, `workingSha256`, `targetSide` (`working` / `historical`), and `awaiting` (`ai` / `user` / `none`) against the current working file. Read the document with `GET /api/file?path=notes.md&ref=WORKING` before editing. On HTTP 409, read the latest version before retrying. Server-sent events keep browser comments up to date.
 
 ---
 

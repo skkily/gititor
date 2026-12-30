@@ -9,6 +9,11 @@ function element(tag, text, cls) {
   return el;
 }
 
+function formatRef(ref) {
+  if (!ref) return "";
+  return /^[0-9a-f]{40}$/i.test(ref) ? ref.slice(0, 7) : ref;
+}
+
 // A contiguous diff run may include hundreds of paragraphs. Vditor doesn't
 // emit source positions. Match rendered blocks in source order within each
 // run, keeping the original Markdown (including blank lines) for confirmation.
@@ -92,9 +97,9 @@ function sourceSide(data, old) {
 }
 
 // Never guess between repeated quotations when the document has changed.
-function locate(item, side) {
-  if (item.sha256 === side.sha256) return item.line;
-  if (item.ref !== side.ref || !item.quote.trim()) return null;
+function locate(item, side, { allowCrossRef = false } = {}) {
+  if (item.sha256 && item.sha256 === side.sha256 && item.line) return item.line;
+  if ((!allowCrossRef && item.ref !== side.ref) || !item.quote?.trim()) return null;
   if (!side.positions) {
     side.positions = new Map();
     side.lines.forEach((text, line) => {
@@ -104,29 +109,36 @@ function locate(item, side) {
   }
   const hits = side.positions.get(item.quote) || [];
   if (hits.length === 1) return hits[0];
-  const matches = hits.filter(n => (side.lines[n - 1] ?? (n === 1 ? null : "")) === item.previousLine &&
-    (side.lines[n + 1] ?? (n + 1 === side.lines.length ? null : "")) === item.nextLine);
+  const matches = hits.filter(n => {
+    const prev = side.lines[n - 1] ?? (n === 1 ? null : "");
+    const next = side.lines[n + 1] ?? (n + 1 >= side.lines.length ? (item.nextLine === "" ? "" : null) : "");
+    return prev === item.previousLine && next === item.nextLine;
+  });
   return matches.length === 1 ? matches[0] : null;
 }
 
-// Use the first selected character in document order, even for a backwards
-// selection or a range starting between two elements.
-function selectionStart(range) {
+// Track both first and last selected non-whitespace characters in document order,
+// enforcing that the entire selection lives within one revision side.
+function selectionBounds(range) {
   const root = range.commonAncestorContainer;
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   let start = null;
+  let end = null;
   for (let text = root.nodeType === Node.TEXT_NODE ? root : walker.nextNode(); text; text = walker.nextNode()) {
     if (!range.intersectsNode(text)) continue;
     const from = text === range.startContainer ? range.startOffset : 0;
     const to = text === range.endContainer ? range.endOffset : text.length;
-    const offset = text.data.slice(from, to).search(/\S/);
-    if (offset < 0) continue;
+    const slice = text.data.slice(from, to);
+    const firstNonWs = slice.search(/\S/);
+    if (firstNonWs < 0) continue;
+    const lastNonWs = slice.search(/\S\s*$/);
     const node = text.parentElement.closest("[data-source-line]");
     const name = node?.closest(".vditor-reset[data-side]")?.dataset.side;
     if (!name || (start && name !== start.name)) return null;
-    if (!start) start = { name, node, text, offset: from + offset };
+    if (!start) start = { name, node, text, offset: from + firstNonWs };
+    end = { name, node, text, offset: from + (lastNonWs >= 0 ? lastNonWs : firstNonWs) };
   }
-  return start;
+  return start && end ? { start, end } : null;
 }
 
 function sourceLine({ node, text, offset }, side) {
@@ -170,6 +182,15 @@ export class Review {
     });
     byId("comment-close").onclick = byId("comment-cancel").onclick = () => this.dialog.close();
     byId("comment-form").onsubmit = event => this.submit(event);
+    byId("clear-done-comments").onclick = async () => {
+      if (!this.path) return;
+      try {
+        await this.api("/api/comments?status=done&path=" + encodeURIComponent(this.path), { method: "DELETE" });
+        await this.refresh();
+      } catch (err) {
+        this.toast(err.message, true);
+      }
+    };
     // Keep the browser selection when the toolbar button is pressed. No
     // selectionchange listener or hover state is needed while reading.
     const add = byId("new-comment");
@@ -200,6 +221,7 @@ export class Review {
     this.jumpAfterExpand = null;
     byId("toggle-outline").disabled = byId("toggle-comments").disabled = true;
     for (const id of ["review-outline", "comments-open", "comments-done"]) byId(id).replaceChildren();
+    hidden(byId("done-actions"), true);
   }
 
   begin(data, isSplit) {
@@ -274,32 +296,53 @@ export class Review {
     const selectedText = selection.toString().trim();
     if (!selectedText) return this.toast(t("review.unavailable"));
     if (selectedText.length > 32000 || Array.from(selectedText).length > 16000) return this.toast(t("review.tooLong"));
-    const start = selectionStart(selection.getRangeAt(0));
-    if (!start) return this.toast(t("review.oneSide"));
-    const side = this[start.name];
-    const line = sourceLine(start, side);
+    const bounds = selectionBounds(selection.getRangeAt(0));
+    if (!bounds) return this.toast(t("review.oneSide"));
+    const side = this[bounds.start.name];
+    const line = sourceLine(bounds.start, side);
+    const endLine = Math.max(line, sourceLine(bounds.end, side));
     if (!side.lines[line]?.trim()) return this.toast(t("review.unavailable"));
-    this.compose({ ref: side.ref, sha256: side.sha256, line, selectedText });
+    this.compose({ ref: side.ref, sha256: side.sha256, line, endLine, selectedText }, "create");
   }
 
-  compose(anchor) {
-    const item = anchor.id ? anchor : null;
-    this.draft = { anchor, path: this.path };
-    byId("comment-title").textContent = t(item ? "review.edit" : "review.add");
-    byId("comment-ref").textContent = anchor.ref;
-    byId("comment-line").textContent = anchor.line;
+  compose(anchor, mode = anchor.id ? "edit" : "create") {
+    const isEdit = mode === "edit";
+    const isFollowUp = mode === "followUp";
+    this.draft = { anchor, path: this.path, mode };
+    byId("comment-title").textContent = t(
+      isFollowUp ? "review.followUpTitle" : (isEdit ? "review.edit" : "review.add")
+    );
+    byId("comment-text-label").textContent = t(isFollowUp ? "review.followUpLabel" : "review.comments");
+    byId("comment-ref").textContent = mode === "create" ? anchor.ref : formatRef(anchor.ref);
+    byId("comment-line").textContent = String(anchor.line);
+    const endSpan = byId("comment-end-line");
+    if (anchor.endLine && anchor.endLine > anchor.line) {
+      endSpan.textContent = `–${anchor.endLine}`;
+      hidden(endSpan, false);
+    } else {
+      endSpan.textContent = "";
+      hidden(endSpan, true);
+    }
+    const refNote = byId("comment-ref-note");
+    if (mode === "create" && anchor.ref !== "WORKING") {
+      refNote.textContent = t("review.historicalNote", { ref: formatRef(anchor.ref) });
+      hidden(refNote, false);
+    } else {
+      refNote.textContent = "";
+      hidden(refNote, true);
+    }
     byId("comment-quote").textContent = anchor.selectedText || anchor.quote;
-    byId("comment-text").value = item?.text || "";
-    byId("comment-reply").value = item?.reply || "";
-    hidden(byId("reply-label"), !item);
-    hidden(byId("comment-reply"), !item);
+    byId("comment-text").value = isEdit ? (anchor.text || "") : "";
+    byId("comment-reply").value = isEdit ? (anchor.reply || "") : "";
+    hidden(byId("reply-label"), !isEdit);
+    hidden(byId("comment-reply"), !isEdit);
     hidden(byId("comment-error"), true);
     this.dialog.showModal();
   }
 
   async submit(event) {
     event.preventDefault();
-    const { anchor, path } = this.draft;
+    const { anchor, path, mode } = this.draft;
     const text = byId("comment-text").value.trim();
     if (!text) {
       byId("comment-text").focus();
@@ -307,14 +350,19 @@ export class Review {
     }
     byId("comment-save").disabled = true;
     try {
-      if (anchor.id) {
+      if (mode === "followUp") {
+        await this.api("/api/comments/" + anchor.id + "/messages", {
+          method: "POST",
+          body: JSON.stringify({ author: "user", text, status: "open", version: anchor.version }),
+        });
+      } else if (mode === "edit") {
         await this.patch(anchor, { text, reply: byId("comment-reply").value });
       } else {
         const body = { path, ...anchor, text };
         await this.api("/api/comments", { method: "POST", body: JSON.stringify(body) });
       }
       this.dialog.close();
-      if (!anchor.id && this.tab === "comments") byId("comments-open").parentElement.open = true;
+      if (mode !== "edit" && this.tab === "comments") byId("comments-open").parentElement.open = true;
       await this.refresh();
     } catch (err) {
       byId("comment-error").textContent = err.message;
@@ -328,6 +376,33 @@ export class Review {
     return this.api("/api/comments/" + item.id, {
       method: "PATCH", body: JSON.stringify({ ...changes, version: item.version }),
     });
+  }
+
+  resolveCardAnchor(item) {
+    if (item.sha256 && item.sha256 === this.target.sha256 && item.line) {
+      return { side: "target", line: item.line, onBaseFallback: false };
+    }
+    if (item.sha256 && item.sha256 === this.base.sha256 && item.line) {
+      return {
+        side: "base",
+        line: item.line,
+        onBaseFallback: item.ref === "WORKING" || item.ref === this.target.ref,
+      };
+    }
+    const preferred = item.ref === this.target.ref ? "target" : "base";
+    let line = locate(item, this[preferred], { allowCrossRef: false });
+    if (line) return { side: preferred, line, onBaseFallback: false };
+    for (const side of ["target", "base"]) {
+      line = locate(item, this[side], { allowCrossRef: true });
+      if (line) {
+        return {
+          side,
+          line,
+          onBaseFallback: side === "base" && (item.ref === "WORKING" || item.ref === this.target.ref),
+        };
+      }
+    }
+    return { side: preferred, line: null, onBaseFallback: false };
   }
 
   jump(name, line) {
@@ -371,26 +446,68 @@ export class Review {
     byId("comment-count").textContent = count ? t("review.pending", { n: count }) : "";
     hidden(byId("comment-count"), !count);
     for (const node of this.root.querySelectorAll(".has-comment")) node.classList.remove("has-comment");
+
+    const openEntries = [];
+    const doneEntries = [];
     for (const item of this.items) {
-      const active = item.status === "open";
-      const name = item.ref === this.target.ref ? "target" : "base";
-      let side = name, line = locate(item, this[name]);
-      if (!line && item.ref !== this[name].ref) {
-        side = name === "target" ? "base" : "target";
-        line = locate(item, this[side]);
+      const resolved = this.resolveCardAnchor(item);
+      if (resolved.line && item.status === "open") {
+        this[resolved.side].nodes.get(resolved.line)?.classList.add("has-comment");
       }
-      if (line && active) this[side].nodes.get(line)?.classList.add("has-comment");
       if (this.tab !== "comments") continue;
-      const row = element("article", "", "review-card");
-      const link = element("button", item.ref + " · L" + (line || item.line), "link-btn");
+      (item.status === "open" ? openEntries : doneEntries).push({ item, ...resolved });
+    }
+    if (this.tab !== "comments") return;
+
+    doneEntries.sort((a, b) => Number(Boolean(b.line)) - Number(Boolean(a.line)));
+    hidden(byId("done-actions"), doneEntries.length === 0);
+
+    const buildCard = ({ item, side, line, onBaseFallback }) => {
+      const active = item.status === "open";
+      const row = element("article", "", `review-card${!line && !active ? " review-card-historical" : ""}`);
+      const displayLine = line || item.line;
+      const span = Math.max(0, (item.endLine || item.line || 0) - (item.line || 0));
+      const rangeSuffix = span > 0 && displayLine ? `–L${displayLine + span}` : "";
+      const link = element("button", `${formatRef(item.ref)} · L${displayLine}${rangeSuffix}`, "link-btn");
       link.disabled = !line;
       link.onclick = () => this.jump(side, line);
       row.append(link, element("blockquote", item.selectedText || item.quote), element("p", item.text));
-      if (item.reply) row.append(element("p", item.reply, "review-reply"));
+
+      const messages = Array.isArray(item.messages) ? item.messages : [];
+      if (messages.length > 1) {
+        const thread = element("div", "", "review-thread");
+        for (const msg of messages.slice(1)) {
+          const isAi = msg.author === "ai";
+          const meta = element("div", "", "thread-meta");
+          meta.append(
+            element("span", t(isAi ? "review.authorAi" : "review.authorUser"), isAi ? "thread-role-ai" : "thread-role-user")
+          );
+          thread.append(meta, element("p", msg.text, isAi ? "review-reply" : ""));
+        }
+        row.append(thread);
+      } else if (item.reply) {
+        row.append(element("p", item.reply, "review-reply"));
+      }
+
       if (!line) row.append(element("small", t("review.moved")));
+      else if (onBaseFallback) row.append(element("small", t("review.locatedOnBase")));
+
       const actions = element("div", "", "review-actions");
       const edit = element("button", t("review.edit"), "link-btn");
-      edit.onclick = () => this.compose(item);
+      edit.onclick = () => this.compose(item, "edit");
+      const followUp = element("button", t("review.followUp"), "link-btn");
+      followUp.onclick = () => this.compose(item, "followUp");
+      const del = element("button", t("review.delete"), "link-btn");
+      del.onclick = async () => {
+        del.disabled = true;
+        try {
+          await this.api("/api/comments/" + item.id, { method: "DELETE" });
+        } catch (err) {
+          this.toast(err.message, true);
+        } finally {
+          this.refresh();
+        }
+      };
       const toggle = element("button", t(active ? "review.resolve" : "review.reopen"), "link-btn");
       toggle.onclick = async () => {
         toggle.disabled = true;
@@ -402,11 +519,13 @@ export class Review {
           this.refresh();
         }
       };
-      actions.append(edit, toggle);
+      actions.append(edit, followUp, del, toggle);
       row.append(actions);
-      (active ? open : done).append(row);
-    }
-    if (this.tab !== "comments") return;
+      return row;
+    };
+
+    for (const entry of openEntries) open.append(buildCard(entry));
+    for (const entry of doneEntries) done.append(buildCard(entry));
     for (const group of [open, done]) {
       if (!group.childElementCount) group.append(element("p", t("review.empty"), "review-hint"));
     }

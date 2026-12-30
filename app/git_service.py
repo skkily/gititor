@@ -144,6 +144,20 @@ class GitService:
         proc = self._run_git(["rev-parse", "--verify", "HEAD"])
         return proc.returncode == 0
 
+    def resolve_commit_sha(self, ref: str) -> str:
+        """Resolve a Git ref to its immutable 40-char commit SHA, or empty string."""
+        if not ref or ref in SPECIAL_REFS or not self.is_git_repo():
+            return ""
+        try:
+            valid_ref = validate_git_ref(ref)
+        except BadRequestError:
+            return ""
+        proc = self._run_git(["rev-parse", "--verify", f"{valid_ref}^{{commit}}"])
+        return proc.stdout.strip() if proc.returncode == 0 else ""
+
+    def get_head_sha(self) -> str:
+        return self.resolve_commit_sha("HEAD") if self.has_head() else ""
+
     def get_repo_info(self) -> dict[str, Any]:
         is_repo = self.is_git_repo()
         if not is_repo:
