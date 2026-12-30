@@ -255,6 +255,7 @@ async function switchLanguage() {
   // Preserve editor content/dirty state when re-mounting Vditor for the new locale.
   if (state.vditor && state.vditorReady) {
     const preservedValue = state.vditor.getValue();
+    const preservedBaseline = state.editorBaseline;
     const preservedDirty = state.isDirty;
     try {
       state.vditor.destroy();
@@ -271,7 +272,7 @@ async function switchLanguage() {
       await ensureVditorReady();
       setEditorContent(preservedValue, false);
       if (preservedDirty) {
-        state.editorBaseline = state.loadedContent;
+        state.editorBaseline = preservedBaseline;
       }
       state.vditorSyncedKey = `${state.currentPath}:${state.currentSha256}`;
       setDirty(preservedDirty);
@@ -549,6 +550,7 @@ async function saveCurrentFile(force = false) {
         content,
         baseSha256: state.currentSha256,
         force,
+        editorBaseline: state.editorBaseline,
       }),
     });
     state.loadedContent = res.content != null ? res.content : content;

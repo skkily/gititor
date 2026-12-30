@@ -407,6 +407,79 @@ class TestWorkbenchAPI(unittest.TestCase):
         self.assertIn("| 1 | 2 |", on_disk)
         self.assertEqual(res["content"], on_disk)
 
+    def test_put_file_uses_editor_baseline_and_guards_stale_force_overwrite(self) -> None:
+        name = "baseline-test.md"
+        original = (
+            "# 设计\n\n"
+            "[TOC]\n\n"
+            "## 1.2 参数\n"
+            "| 键 | 值 |\n"
+            "| --- | --- |\n"
+            "| A | 1 |\n"
+            "| B | 2 |\n\n"
+            "## 7.1 信号\n"
+            "| ID | 备注 |\n"
+            "| --- | --- |\n"
+            "| 1 | 保留 |\n"
+        )
+        doc = self.repo / name
+        doc.write_text(original, encoding="utf-8")
+        qpath = urllib.parse.quote(name)
+        code, fdata, _ = self._req(f"/api/file?path={qpath}&ref=WORKING")
+        self.assertEqual(code, 200)
+
+        baseline = (
+            "# 设计\n\n"
+            "[toc]\n\n"
+            "## 1.2 参数\n\n"
+            "| 键 | 值 |\n"
+            "| -- | -- |\n"
+            "| A  | 1  |\n"
+            "| B  | 2  |\n\n"
+            "## 7.1 信号\n\n"
+            "| ID | 备注 |\n"
+            "| -- | ---- |\n"
+            "| 1  | 保留 |\n"
+        )
+        edited = baseline.replace("| A  | 1  |", "| A  | 9  |")
+        code, res, _ = self._req(
+            "/api/file",
+            method="PUT",
+            body={
+                "path": name,
+                "content": edited,
+                "baseSha256": fdata["sha256"],
+                "editorBaseline": baseline,
+            },
+        )
+        self.assertEqual(code, 200)
+        on_disk = doc.read_text(encoding="utf-8")
+        self.assertIn("[TOC]", on_disk)
+        self.assertIn("## 1.2 参数\n| 键 | 值 |\n| --- | --- |", on_disk)
+        self.assertIn("## 7.1 信号\n| ID | 备注 |\n| --- | --- |\n| 1 | 保留 |", on_disk)
+        self.assertIn("9", on_disk)
+        self.assertEqual(res["content"], on_disk)
+
+        # Simulate an external edit modifying section 7.1 before a forced overwrite.
+        external = original.replace("| 1 | 保留 |", "| 1 | 外部新内容 |")
+        doc.write_text(external, encoding="utf-8")
+        code, _res2, _ = self._req(
+            "/api/file",
+            method="PUT",
+            body={
+                "path": name,
+                "content": edited,
+                "baseSha256": fdata["sha256"],
+                "editorBaseline": baseline,
+                "force": True,
+            },
+        )
+        self.assertEqual(code, 200)
+        forced_disk = doc.read_text(encoding="utf-8")
+        # Stale baseline must NOT resurrect the external disk content on a forced overwrite.
+        self.assertNotIn("外部新内容", forced_disk)
+        self.assertIn("保留", forced_disk)
+
 
 if __name__ == "__main__":
     unittest.main()

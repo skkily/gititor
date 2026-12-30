@@ -295,12 +295,15 @@ def make_handler_class(ctx: AppContext) -> type[BaseHTTPRequestHandler]:
                     base_sha256 = body.get("baseSha256")
                     force = bool(body.get("force", False))
                     preserve_formatting = bool(body.get("preserveFormatting", True))
+                    raw_baseline = body.get("editorBaseline")
+                    editor_baseline = raw_baseline if isinstance(raw_baseline, str) else None
                     result = ctx.git_service.write_working_file(
                         rel_path,
                         content,
                         base_sha256=base_sha256,
                         force=force,
                         preserve_formatting=preserve_formatting,
+                        editor_baseline=editor_baseline,
                     )
                     ctx.watcher.record_self_write(result["path"], result["sha256"], result["content"])
                     self._send_json(result)

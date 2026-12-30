@@ -313,17 +313,19 @@ class GitService:
         base_sha256: str | None = None,
         force: bool = False,
         preserve_formatting: bool = False,
+        editor_baseline: str | None = None,
     ) -> dict[str, Any]:
         target, norm_rel = resolve_safe_path(self.root_dir, rel_path)
         if not isinstance(content, str):
             raise BadRequestError("文件内容必须是字符串")
 
         cur_content: str | None = None
+        cur_sha: str | None = None
         if target.exists() and target.is_file() and (preserve_formatting or (base_sha256 and not force)):
             cur_content = target.read_text(encoding="utf-8", errors="replace")
+            cur_sha = sha256_text(cur_content)
 
         if cur_content is not None and base_sha256 and not force:
-            cur_sha = sha256_text(cur_content)
             if cur_sha != base_sha256:
                 st = target.stat()
                 raise ConflictError(
@@ -336,7 +338,13 @@ class GitService:
         if preserve_formatting and cur_content is not None:
             from app.md_diff import preserve_untouched_formatting
 
-            content = preserve_untouched_formatting(cur_content, content)
+            # Guard against applying a stale baseline during a forced overwrite of external edits.
+            effective_baseline = (
+                editor_baseline
+                if (isinstance(editor_baseline, str) and (not base_sha256 or cur_sha == base_sha256))
+                else None
+            )
+            content = preserve_untouched_formatting(cur_content, content, editor_baseline=effective_baseline)
 
         target.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp_name = tempfile.mkstemp(prefix=".ai_editer_", suffix=".tmp", dir=str(target.parent))

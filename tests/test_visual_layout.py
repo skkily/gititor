@@ -807,3 +807,83 @@ class TestReloadAndWebCommit(unittest.TestCase):
                     document.getElementById('repo-dirty-badge').classList.contains('hidden');
             }"""
         )
+
+    def test_vditor_save_preserves_toc_blank_lines_and_short_table_separators(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        original = (
+            "# XP6 XDDR 设计\n\n"
+            "[TOC]\n\n"
+            "## 1.2 参数\n"
+            "| 参数 | 数值 | 说明 |\n"
+            "| --- | --- | --- |\n"
+            "| CLK | 1600 | 默认 |\n"
+            "| BUS | 64 | 稳定 |\n\n"
+            "## 7.1 信号\n"
+            "| ID | 说明 |\n"
+            "| --- | --- |\n"
+            "| 1 | 保留 |\n\n"
+            "## 7.2 约束\n"
+            "| ID | 说明 |\n"
+            "| --- | --- |\n"
+            "| 2 | 保留 |\n"
+        )
+        self._init_git(root, {"xp6_xddr_design.md": original})
+        base_url, page = self._setup_server(root)
+        page.set_default_timeout(10000)
+        page.goto(base_url, wait_until="domcontentloaded")
+        page.wait_for_selector("#diff-visual-container .diff-unchanged")
+
+        page.click("#mode-edit")
+        editor = page.locator(".vditor-ir pre.vditor-reset")
+        editor.wait_for(state="visible")
+
+        # Edit one cell in section 1.2 table (first table in the document).
+        cell = editor.locator("table").first.locator("tbody tr").first.locator("td").nth(1)
+        cell.click()
+        page.keyboard.type("X")
+        page.wait_for_selector("#btn-save:enabled")
+        page.click("#btn-save")
+        page.wait_for_selector("#btn-save:disabled")
+
+        saved_once = (root / "xp6_xddr_design.md").read_text(encoding="utf-8")
+        self.assertIn("[TOC]", saved_once)
+        self.assertNotIn("[toc]", saved_once)
+        self.assertIn("## 1.2 参数\n| 参数 | 数值 | 说明 |\n| --- | --- | --- |", saved_once)
+        self.assertIn("## 7.1 信号\n| ID | 说明 |\n| --- | --- |\n| 1 | 保留 |", saved_once)
+        self.assertIn("## 7.2 约束\n| ID | 说明 |\n| --- | --- |\n| 2 | 保留 |", saved_once)
+        self.assertIn("| BUS | 64 | 稳定 |", saved_once)
+        self.assertIn("X", saved_once)
+
+        # Visual diff should report exactly 1 modified block, 0 added, 0 removed.
+        page.click("#mode-visual-diff")
+        page.wait_for_selector("#diff-visual-container .diff-modified")
+        page.wait_for_selector("#diff-loading.hidden", state="attached")
+        counts = page.locator("#diff-visual-container").evaluate(
+            """(root) => ({
+                modified: root.querySelectorAll('.diff-modified').length,
+                added: root.querySelectorAll('.diff-added').length,
+                removed: root.querySelectorAll('.diff-removed').length,
+            })"""
+        )
+        self.assertEqual(counts, {"modified": 1, "added": 0, "removed": 0})
+
+        # Second consecutive edit & save in Edit mode must continue preserving untouched sections.
+        page.click("#mode-edit")
+        editor.wait_for(state="visible")
+        cell2 = editor.locator("table").first.locator("tbody tr").first.locator("td").nth(1)
+        cell2.click()
+        page.keyboard.type("Y")
+        page.wait_for_selector("#btn-save:enabled")
+        page.click("#btn-save")
+        page.wait_for_selector("#btn-save:disabled")
+
+        saved_twice = (root / "xp6_xddr_design.md").read_text(encoding="utf-8")
+        self.assertIn("[TOC]", saved_twice)
+        self.assertNotIn("[toc]", saved_twice)
+        self.assertIn("## 1.2 参数\n| 参数 | 数值 | 说明 |\n| --- | --- | --- |", saved_twice)
+        self.assertIn("## 7.1 信号\n| ID | 说明 |\n| --- | --- |\n| 1 | 保留 |", saved_twice)
+        self.assertIn("## 7.2 约束\n| ID | 说明 |\n| --- | --- |\n| 2 | 保留 |", saved_twice)
+        self.assertIn("| BUS | 64 | 稳定 |", saved_twice)
+        self.assertIn("Y", saved_twice)

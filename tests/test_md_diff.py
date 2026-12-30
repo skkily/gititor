@@ -345,6 +345,170 @@ Debug 66…不使用单端时钟
             ],
         )
 
+    def test_gfm_short_hyphen_table_separators(self) -> None:
+        old_md = (
+            "| ID | 说明 |\n"
+            "| --- | --- |\n"
+            "| 1 | 保留 |\n"
+        )
+        new_md = (
+            "| ID | 说明 |\n"
+            "| -- | - |\n"
+            "| 1 | 保留 |\n"
+        )
+        blocks = split_markdown_blocks(new_md)
+        self.assertEqual(len(blocks), 1)
+        self.assertEqual(blocks[0]["kind"], "table")
+        res = compute_block_diff(old_md, new_md)
+        self.assertEqual(res["stats"]["totalChanges"], 0)
+        self.assertEqual(res["stats"]["removedBlocks"], 0)
+        self.assertEqual(res["stats"]["addedBlocks"], 0)
+
+        # Alignment variants and single-column table with short hyphens.
+        align_md = (
+            "| A | B | C |\n"
+            "| :- | -: | :-: |\n"
+            "| 1 | 2 | 3 |\n\n"
+            "| Solo |\n"
+            "| -- |\n"
+            "| val |\n"
+        )
+        self.assertEqual([b["kind"] for b in split_markdown_blocks(align_md)], ["table", "table"])
+
+        # Real edit to a narrow table stays a single modified table (never removed + added).
+        edited_md = (
+            "| ID | 说明 |\n"
+            "| -- | - |\n"
+            "| 1 | 修改 |\n"
+        )
+        mod_res = compute_block_diff(old_md, edited_md)
+        self.assertEqual(mod_res["stats"]["modifiedBlocks"], 1)
+        self.assertEqual(mod_res["stats"]["removedBlocks"], 0)
+        self.assertEqual(mod_res["stats"]["addedBlocks"], 0)
+        self.assertEqual(mod_res["blocks"][0]["kind"], "table")
+
+        # Mismatched column counts must not be parsed as tables.
+        bad_md = (
+            "| A | B |\n"
+            "| --- |\n"
+            "| 1 | 2 |\n"
+        )
+        self.assertNotIn("table", [b["kind"] for b in split_markdown_blocks(bad_md)])
+
+    def test_toc_marker_case_insensitive(self) -> None:
+        old_md = "# 标题\n\n[TOC]\n\n正文。\n"
+        new_md = "# 标题\n\n[toc]\n\n正文。\n"
+        res = compute_block_diff(old_md, new_md)
+        self.assertEqual(res["stats"]["totalChanges"], 0)
+        self.assertEqual(preserve_untouched_formatting(old_md, new_md), old_md)
+
+    def test_preserve_untouched_formatting_no_spurious_rewrites_on_xp6_scenario(self) -> None:
+        disk = (
+            "# XP6 XDDR 设计\n\n"
+            "[TOC]\n\n"
+            "## 1.2 关键参数\n"
+            "| 参数 | 值 | 备注 |\n"
+            "| --- | --- | --- |\n"
+            "| CLK | 1600 | 默认 |\n"
+            "| BUS | 64 | 稳定 |\n\n"
+            "## 7.1 信号清单\n"
+            "| ID | 说明 |\n"
+            "| --- | --- |\n"
+            "| 1 | 保留 |\n\n"
+            "## 7.2 约束清单\n"
+            "| ID | 说明 |\n"
+            "| --- | --- |\n"
+            "| 2 | 保留 |\n"
+        )
+        lute_baseline = (
+            "# XP6 XDDR 设计\n\n"
+            "[toc]\n\n"
+            "## 1.2 关键参数\n\n"
+            "| 参数 | 值   | 备注 |\n"
+            "| ---- | ---- | ---- |\n"
+            "| CLK  | 1600 | 默认 |\n"
+            "| BUS  | 64   | 稳定 |\n\n"
+            "## 7.1 信号清单\n\n"
+            "| ID | 说明 |\n"
+            "| -- | ---- |\n"
+            "| 1  | 保留 |\n\n"
+            "## 7.2 约束清单\n\n"
+            "| ID | 说明 |\n"
+            "| -- | ---- |\n"
+            "| 2  | 保留 |\n"
+        )
+        # 1. Zero-edit round-trip is byte-for-byte identical in both 2-way and 3-way modes.
+        self.assertEqual(preserve_untouched_formatting(disk, lute_baseline), disk)
+        self.assertEqual(
+            preserve_untouched_formatting(disk, lute_baseline, editor_baseline=lute_baseline),
+            disk,
+        )
+
+        # 2. Editing one cell in 1.2 keeps [TOC], original gaps, and untouched rows/tables intact.
+        edited = lute_baseline.replace("| CLK  | 1600 | 默认 |", "| CLK  | 2400 | 默认 |")
+        saved_3way = preserve_untouched_formatting(disk, edited, editor_baseline=lute_baseline)
+        expected_3way = disk.replace("| CLK | 1600 | 默认 |", "| CLK  | 2400 | 默认 |")
+        self.assertEqual(saved_3way, expected_3way)
+
+        saved_2way = preserve_untouched_formatting(disk, edited)
+        self.assertIn("[TOC]", saved_2way)
+        self.assertIn("## 7.1 信号清单\n| ID | 说明 |\n| --- | --- |\n| 1 | 保留 |", saved_2way)
+        self.assertIn("## 7.2 约束清单\n| ID | 说明 |\n| --- | --- |\n| 2 | 保留 |", saved_2way)
+        self.assertIn("| --- | --- | --- |", saved_2way)
+        self.assertIn("| BUS | 64 | 稳定 |", saved_2way)
+        self.assertEqual(compute_block_diff(disk, saved_3way)["stats"]["totalChanges"], 1)
+        self.assertEqual(compute_block_diff(disk, saved_2way)["stats"]["totalChanges"], 1)
+
+    def test_preserve_untouched_formatting_three_way_edge_cases(self) -> None:
+        # Arbitrary Lute rewrites (* -> -, _em_ -> *em*, ~~~ -> ```) stay untouched.
+        disk = (
+            "# 标题\r\n\r\n"
+            "* 项目一\r\n"
+            "* 项目二\r\n\r\n"
+            "这是 _强调_ 文本。\r\n\r\n"
+            "~~~txt\r\n"
+            "hello\r\n"
+            "~~~\r\n\r\n"
+            "末尾段落。\r\n"
+        )
+        baseline = (
+            "# 标题\n\n"
+            "- 项目一\n"
+            "- 项目二\n\n"
+            "这是 *强调* 文本。\n\n"
+            "```txt\n"
+            "hello\n"
+            "```\n\n"
+            "末尾段落。\n"
+        )
+        edited = baseline.replace("末尾段落。", "末尾已编辑。")
+        saved = preserve_untouched_formatting(disk, edited, editor_baseline=baseline)
+        self.assertEqual(saved, disk.replace("末尾段落。", "末尾已编辑。"))
+
+        # Block insertion preserves surrounding untouched blocks and CRLF.
+        inserted = baseline.replace("末尾段落。", "插入的新段落。\n\n末尾段落。")
+        saved_ins = preserve_untouched_formatting(disk, inserted, editor_baseline=baseline)
+        self.assertEqual(
+            saved_ins,
+            disk.replace("末尾段落。", "插入的新段落。\r\n\r\n末尾段落。"),
+        )
+
+        # Block deletion preserves remaining untouched blocks.
+        deleted = baseline.replace("这是 *强调* 文本。\n\n", "")
+        saved_del = preserve_untouched_formatting(disk, deleted, editor_baseline=baseline)
+        self.assertIn("* 项目一\r\n* 项目二", saved_del)
+        self.assertIn("~~~txt\r\nhello\r\n~~~", saved_del)
+        self.assertNotIn("强调", saved_del)
+
+        # Intentional SV-mode blank-line / formatting edit is respected.
+        disk_sv = "# A\n| K | V |\n| --- | --- |\n| 1 | 2 |\n"
+        base_sv = disk_sv
+        edited_sv = "# A\n\n| K | V  |\n| - | -- |\n| 1 | 2  |\n"
+        self.assertEqual(
+            preserve_untouched_formatting(disk_sv, edited_sv, editor_baseline=base_sv),
+            edited_sv,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
